@@ -123,9 +123,21 @@ async function apiJson<T>(url: string, init: RequestInit = {}): Promise<T> {
       ...(init.headers || {}),
     },
   });
-  const data = await response.json().catch(() => ({}));
+  const contentType = response.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await response.json().catch(() => ({})) : {};
   if (!response.ok) {
-    throw new Error(data.error || 'Request failed.');
+    if (!isJson) {
+      throw new Error(
+        `API endpoint returned HTTP ${response.status}. Verify /api routes and environment variables are deployed.`
+      );
+    }
+    throw new Error((data as { error?: string }).error || `Request failed (HTTP ${response.status}).`);
+  }
+  if (!isJson) {
+    throw new Error(
+      'API endpoint did not return JSON. Verify /api routing is configured on your host.'
+    );
   }
   return data as T;
 }

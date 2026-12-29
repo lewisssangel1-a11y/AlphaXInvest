@@ -34,6 +34,18 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
    - `SESSION_SECRET`
    - `ADMIN_USERNAME` / `ADMIN_PASSWORD` (optional overrides for `/admin2026`)
 
+## Deploying to Vercel
+This repository includes `vercel.json` and a Vercel Serverless Function entry point (`api/index.ts`) wrapping the shared Express API (`api/_app.ts`).
+
+1. Push the latest code to your Git repository connected to Vercel (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist`).
+2. In **Vercel → Project Settings → Environment Variables**, add:
+   - `SUPABASE_URL`
+   - `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`)
+   - `SESSION_SECRET` (required on serverless so session cookies persist across cold starts)
+   - `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_JWKS_URL` (optional)
+   - `ADMIN_USERNAME` / `ADMIN_PASSWORD` (optional overrides for `/admin2026`)
+3. Redeploy after adding environment variables, then open `https://<your-domain>/api/health` to confirm `"supabaseConfigured": true` and `"sessionSecretConfigured": true`.
+
 ## Running Locally
 ```bash
 npm install
