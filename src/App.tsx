@@ -67,6 +67,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<InvestorApp />} />
           <Route path="/admin2026" element={<AdminConsole />} />
+          <Route path="/admin2026/*" element={<AdminConsole />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

@@ -6,6 +6,7 @@ import { executeRouletteSpin, RouletteLogRecord, RouletteSpinResult, UserProfile
 interface RoulettePanelProps {
   profile: UserProfile;
   logs: RouletteLogRecord[];
+  onSpun?: () => void;
 }
 
 const PRESET_BETS = [10, 25, 50, 100, 250, 500];
@@ -24,7 +25,7 @@ function slicePath(cx: number, cy: number, r: number, startAngle: number, endAng
   return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y} Z`;
 }
 
-export function RoulettePanel({ profile, logs }: RoulettePanelProps) {
+export function RoulettePanel({ profile, logs, onSpun }: RoulettePanelProps) {
   const [betInput, setBetInput] = useState('50');
   const [rotation, setRotation] = useState(0);
   const [spinning, setSpinning] = useState(false);
@@ -63,7 +64,7 @@ export function RoulettePanel({ profile, logs }: RoulettePanelProps) {
     setLastResult(null);
 
     try {
-      const result = await executeRouletteSpin(profile.id, profile.mobileNumber, bet);
+      const result = await executeRouletteSpin(bet);
       const targetCenterAngle = result.segmentIndex * SLICE_DEG + SLICE_DEG / 2;
       const normalizedCurrent = ((rotation % 360) + 360) % 360;
       const desiredMod = (360 - targetCenterAngle) % 360;
@@ -75,6 +76,7 @@ export function RoulettePanel({ profile, logs }: RoulettePanelProps) {
       window.setTimeout(() => {
         setLastResult(result);
         setSpinning(false);
+        onSpun?.();
       }, 3600);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete spin.');
@@ -177,7 +179,7 @@ export function RoulettePanel({ profile, logs }: RoulettePanelProps) {
               </div>
             ) : (
               <p className="text-xs text-[#787061] text-center">
-                Outcomes are generated server-side and recorded immediately in Firestore.
+                Outcomes are generated server-side and recorded immediately in Supabase.
               </p>
             )}
           </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -7,23 +7,13 @@ import {
   LogOut,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
-  ShieldCheck,
   Ticket,
   Trash2,
   Upload,
   Users,
 } from 'lucide-react';
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-} from 'firebase/firestore';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { ADMIN_EMAIL, auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatPhp, formatShortDate, isSafeHttpUrl } from '../lib/constants';
 import {
   adminApproveDeposit,
@@ -38,10 +28,8 @@ import {
   AppConfig,
   CouponRecord,
   DepositRecord,
-  fetchAppConfig,
-  mapUserDoc,
+  fetchAdminOverview,
   RouletteLogRecord,
-  signInWithGoogleForAdmin,
   UserProfile,
   WithdrawalRecord,
 } from '../lib/services';
@@ -65,26 +53,21 @@ interface PendingAction {
 }
 
 export function AdminConsole() {
-  // Server-verified Bearer session token kept strictly in React memory (never localStorage)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  // Isolated admin session verified via HttpOnly cookie signed with SESSION_SECRET
+  const [authenticated, setAuthenticated] = useState(false);
   const [adminUsername, setAdminUsername] = useState('');
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [checkingStatus, setCheckingStatus] = useState(true);
+  const [checkingSession, setCheckingSession] = useState(true);
   const [loginUser, setLoginUser] = useState('');
   const [loginPass, setLoginPass] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // Firebase Auth state for Firestore/Storage admin rules verification
-  const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
-  const [firebaseVerified, setFirebaseVerified] = useState(false);
-  const [fbAuthBusy, setFbAuthBusy] = useState(false);
-  const [fbAuthError, setFbAuthError] = useState('');
-
   // Console state
   const [tab, setTab] = useState<AdminTab>('deposits');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dataError, setDataError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
   const [deposits, setDeposits] = useState<DepositRecord[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
@@ -114,144 +97,60 @@ export function AdminConsole() {
   const depositFileRef = useRef<HTMLInputElement | null>(null);
   const communityFileRef = useRef<HTMLInputElement | null>(null);
 
+  // Restore isolated admin session cookie without conflicting with user sessions
   useEffect(() => {
-    void fetch('/api/admin/status')
-      .then((r) => r.json())
-      .then((d) => setNeedsSetup(Boolean(d.needsSetup)))
+    let active = true;
+    void fetch('/api/admin/session', {
+      method: 'GET',
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.authenticated) {
+            setAuthenticated(true);
+            setAdminUsername(String(data.username || ''));
+          }
+        }
+      })
       .catch(() => {})
-      .finally(() => setCheckingStatus(false));
-
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setFirebaseEmail(u?.email ?? null);
-      setFirebaseVerified(Boolean(u?.emailVerified && u?.email === ADMIN_EMAIL));
-    });
-    return unsub;
+      .finally(() => {
+        if (active) setCheckingSession(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Load Firestore admin collections only after BOTH server admin session and verified Firebase admin Auth
+  const loadOverview = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const data = await fetchAdminOverview();
+      setDeposits(data.deposits);
+      setWithdrawals(data.withdrawals);
+      setCoupons(data.coupons);
+      setRouletteLogs(data.rouletteLogs);
+      setUsers(data.users);
+      setConfig(data.config);
+      setChatLinkInput(data.config.communityChatLink);
+      setDataError('');
+    } catch (err) {
+      setDataError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load live data from Supabase.'
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  // Load live Supabase PostgreSQL data once authenticated
   useEffect(() => {
-    if (!adminToken || !firebaseVerified) return;
-
-    void fetchAppConfig().then((cfg) => {
-      setConfig(cfg);
-      setChatLinkInput(cfg.communityChatLink);
-    });
-
-    const unsubDep = onSnapshot(
-      query(collection(db, 'deposits'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setDeposits(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              amount: Number(x.amount ?? 0),
-              referenceNumber: String(x.referenceNumber ?? ''),
-              status: x.status as DepositRecord['status'],
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'deposits')
-    );
-
-    const unsubWd = onSnapshot(
-      query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setWithdrawals(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              amount: Number(x.amount ?? 0),
-              withdrawalMethod: x.withdrawalMethod as 'GCash' | 'Maya',
-              accountName: String(x.accountName ?? ''),
-              accountNumber: String(x.accountNumber ?? ''),
-              status: x.status as WithdrawalRecord['status'],
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
-    );
-
-    const unsubCoupons = onSnapshot(
-      query(collection(db, 'coupons'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setCoupons(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              code: d.id,
-              amount: Number(x.amount ?? 0),
-              isUsed: Boolean(x.isUsed),
-              usedBy: typeof x.usedBy === 'string' ? x.usedBy : null,
-              usedAt: x.usedAt ?? null,
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'coupons')
-    );
-
-    const unsubLogs = onSnapshot(
-      query(collection(db, 'roulette_logs'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setRouletteLogs(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              mobileNumber: String(x.mobileNumber ?? ''),
-              betAmount: Number(x.betAmount ?? 0),
-              outcome: String(x.outcome ?? ''),
-              multiplier: Number(x.multiplier ?? 0),
-              payout: Number(x.payout ?? 0),
-              playerProfit: Number(x.playerProfit ?? 0),
-              houseProfit: Number(x.houseProfit ?? 0),
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'roulette_logs')
-    );
-
-    const unsubUsers = onSnapshot(
-      query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setUsers(snap.docs.map((d) => mapUserDoc(d.id, d.data())));
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
-    );
-
-    const unsubCfg = onSnapshot(doc(db, 'settings', 'appConfig'), (snap) => {
-      if (snap.exists()) {
-        const d = snap.data();
-        const next: AppConfig = {
-          activeDepositQrUrl: typeof d.activeDepositQrUrl === 'string' ? d.activeDepositQrUrl : '',
-          communityChatLink: typeof d.communityChatLink === 'string' ? d.communityChatLink : '',
-          communityQrUrl: typeof d.communityQrUrl === 'string' ? d.communityQrUrl : '',
-        };
-        setConfig(next);
-      }
-    });
-
-    return () => {
-      unsubDep();
-      unsubWd();
-      unsubCoupons();
-      unsubLogs();
-      unsubUsers();
-      unsubCfg();
-    };
-  }, [adminToken, firebaseVerified]);
+    if (!authenticated) return;
+    void loadOverview();
+  }, [authenticated, loadOverview]);
 
   const userMobileMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -267,6 +166,7 @@ export function AdminConsole() {
       const mobile = (userMobileMap.get(d.userId) || '').toLowerCase();
       return (
         d.referenceNumber.toLowerCase().includes(q) ||
+        d.id.toLowerCase().includes(q) ||
         d.userId.toLowerCase().includes(q) ||
         mobile.includes(q)
       );
@@ -301,45 +201,31 @@ export function AdminConsole() {
     );
   }, [rouletteLogs]);
 
-  async function handleAdminAuthSubmit(e: React.FormEvent) {
+  async function handleAdminLogin(e: React.FormEvent) {
     e.preventDefault();
     setLoginError('');
     setLoginBusy(true);
     try {
-      const endpoint = needsSetup ? '/api/admin/setup' : '/api/admin/login';
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/admin/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({ username: loginUser, password: loginPass }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (data.needsSetup) setNeedsSetup(true);
-        throw new Error(data.error || 'Authentication failed.');
+      if (!res.ok || !data.authenticated) {
+        throw new Error(data.error || 'Invalid administrator credentials.');
       }
-      setNeedsSetup(false);
-      setAdminToken(data.token);
-      setAdminUsername(data.username);
+      setAuthenticated(true);
+      setAdminUsername(String(data.username || loginUser));
       setLoginPass('');
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setLoginBusy(false);
-    }
-  }
-
-  async function handleFirebaseAdminConnect() {
-    setFbAuthError('');
-    setFbAuthBusy(true);
-    try {
-      const email = await signInWithGoogleForAdmin();
-      if (email !== ADMIN_EMAIL) {
-        setFbAuthError('Signed-in account does not match the authorized administrator email.');
-      }
-    } catch (err) {
-      setFbAuthError(err instanceof Error ? err.message : 'Google verification failed.');
-    } finally {
-      setFbAuthBusy(false);
     }
   }
 
@@ -375,6 +261,7 @@ export function AdminConsole() {
           break;
       }
       setPendingAction(null);
+      await loadOverview();
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Operation failed.';
       if (pendingAction.kind === 'delete-coupon') {
@@ -387,7 +274,7 @@ export function AdminConsole() {
     }
   }
 
-  // Resilient QR upload wrapped in explicit try/catch/finally resetting loading indicators inside finally
+  // Resilient Supabase Storage uploads to admin-qr/ wrapped in try/catch/finally
   async function handleQrUpload(file: File | undefined, kind: 'deposit' | 'community') {
     if (!file) return;
     setConfigMsg(null);
@@ -395,12 +282,8 @@ export function AdminConsole() {
     else setUploadingCommunityQr(true);
 
     try {
-      const url = await adminUploadQrAsset(file, kind);
-      setConfig((prev) => ({
-        ...prev,
-        activeDepositQrUrl: kind === 'deposit' ? url : prev.activeDepositQrUrl,
-        communityQrUrl: kind === 'community' ? url : prev.communityQrUrl,
-      }));
+      const { config: nextConfig } = await adminUploadQrAsset(file, kind);
+      setConfig(nextConfig);
       setConfigMsg({
         type: 'ok',
         text:
@@ -411,7 +294,10 @@ export function AdminConsole() {
     } catch (err) {
       setConfigMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Storage upload failed. Check Firebase Storage configuration.',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Storage upload failed. Verify the admin-qr bucket exists in Supabase Storage.',
       });
     } finally {
       if (kind === 'deposit') {
@@ -429,8 +315,8 @@ export function AdminConsole() {
     setConfigMsg(null);
     setSavingChatLink(true);
     try {
-      await adminSaveCommunityChatLink(chatLinkInput);
-      setConfig((prev) => ({ ...prev, communityChatLink: chatLinkInput.trim() }));
+      const nextConfig = await adminSaveCommunityChatLink(chatLinkInput);
+      setConfig(nextConfig);
       setConfigMsg({ type: 'ok', text: 'Community chat link updated independently.' });
     } catch (err) {
       setConfigMsg({
@@ -451,6 +337,7 @@ export function AdminConsole() {
       setNewCouponCode('');
       setNewCouponAmount('');
       setCouponMsg({ type: 'ok', text: `Coupon ${code} created.` });
+      await loadOverview();
     } catch (err) {
       setCouponMsg({
         type: 'err',
@@ -462,18 +349,19 @@ export function AdminConsole() {
   }
 
   async function handleAdminLogout() {
-    if (adminToken) {
-      void fetch('/api/admin/logout', {
+    try {
+      await fetch('/api/admin/logout', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
       });
+    } finally {
+      setAuthenticated(false);
+      setAdminUsername('');
     }
-    setAdminToken(null);
-    setAdminUsername('');
-    await signOut(auth).catch(() => {});
   }
 
-  if (checkingStatus) {
+  if (checkingSession) {
     return (
       <div className="min-h-screen bg-[#faf8f3] flex items-center justify-center p-6">
         <p className="text-sm text-[#524c41]">Loading administration console...</p>
@@ -481,23 +369,21 @@ export function AdminConsole() {
     );
   }
 
-  if (!adminToken) {
+  if (!authenticated) {
     return (
       <div className="min-h-screen bg-[#faf8f3] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-[#e7e0d0] rounded-xl p-8">
           <div className="mb-6">
             <p className="text-xs font-medium text-[#8c670d] mb-1">Restricted Console</p>
             <h1 className="font-display text-3xl font-semibold text-[#1a1814]">
-              {needsSetup ? 'Initialize Operator Access' : 'Operator Sign In'}
+              Operator Sign In
             </h1>
             <p className="text-sm text-[#524c41] mt-1.5">
-              {needsSetup
-                ? 'Set the initial operator username and password for this environment.'
-                : 'Enter your operator credentials to access settlement queues.'}
+              Enter your operator credentials to access live queues and settings.
             </p>
           </div>
 
-          <form onSubmit={handleAdminAuthSubmit} className="space-y-4">
+          <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
               <label htmlFor="op-user" className="block text-xs font-medium text-[#524c41] mb-1.5">
                 Username
@@ -521,7 +407,7 @@ export function AdminConsole() {
                 id="op-pass"
                 type="password"
                 required
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                autoComplete="current-password"
                 value={loginPass}
                 onChange={(e) => setLoginPass(e.target.value)}
                 className="w-full px-4 py-2.5 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg text-sm text-[#1a1814] focus:bg-white focus:border-[#c29523]"
@@ -539,7 +425,7 @@ export function AdminConsole() {
               disabled={loginBusy}
               className="w-full py-3 px-5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-60"
             >
-              {loginBusy ? 'Verifying...' : needsSetup ? 'Claim Operator Access' : 'Sign In'}
+              {loginBusy ? 'Verifying...' : 'Sign In'}
             </button>
           </form>
         </div>
@@ -562,7 +448,16 @@ export function AdminConsole() {
           </span>
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadOverview()}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#fcfbf7] border border-[#e7e0d0] hover:bg-[#f5efe0] text-xs font-medium text-[#1a1814] rounded-lg whitespace-nowrap disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
           <span className="text-xs text-[#524c41] hidden sm:inline">
             Operator: <span className="font-medium text-[#1a1814]">{adminUsername}</span>
           </span>
@@ -578,31 +473,9 @@ export function AdminConsole() {
       </header>
 
       <main className="max-w-[1320px] mx-auto p-6 space-y-6">
-        {!firebaseVerified && (
-          <div className="bg-white border border-[#d5c8ad] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-[#8c670d] shrink-0 mt-0.5" />
-              <div>
-                <h2 className="text-sm font-semibold text-[#1a1814]">
-                  Verify Administrator Identity for Firestore & Storage
-                </h2>
-                <p className="text-xs text-[#524c41] mt-1 max-w-2xl leading-relaxed">
-                  Cloud Firestore and Storage rules require a verified administrator Google session to read queues, execute balance transactions, and upload QR images to <span className="font-mono">admin-qr/</span>.
-                  {firebaseEmail && firebaseEmail !== ADMIN_EMAIL
-                    ? ` Currently signed in as ${firebaseEmail}.`
-                    : ''}
-                </p>
-                {fbAuthError && <p className="text-xs text-[#991b1b] mt-2">{fbAuthError}</p>}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleFirebaseAdminConnect}
-              disabled={fbAuthBusy}
-              className="px-5 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-            >
-              {fbAuthBusy ? 'Connecting...' : 'Verify with Google'}
-            </button>
+        {dataError && (
+          <div className="p-3.5 bg-[#fef2f2] border border-[#fecaca] rounded-xl text-xs text-[#991b1b]">
+            {dataError}
           </div>
         )}
 
@@ -614,7 +487,7 @@ export function AdminConsole() {
               { id: 'withdrawals', label: `Withdrawals (${pendingWdCount})`, icon: ArrowUpFromLine },
               { id: 'config', label: 'QR & Community', icon: QrCode },
               { id: 'coupons', label: 'Coupons', icon: Ticket },
-              { id: 'roulette', label: 'Roulette Profit', icon: Dices },
+              { id: 'roulette', label: 'Roulette Logs', icon: Dices },
               { id: 'users', label: `Investors (${users.length})`, icon: Users },
             ] as const
           ).map((item) => {
@@ -641,7 +514,7 @@ export function AdminConsole() {
           })}
         </div>
 
-        {/* Queue Search & Status Bar */}
+        {/* Reference Number Search & Status Filter */}
         {(tab === 'deposits' || tab === 'withdrawals') && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="relative w-full sm:max-w-sm">
@@ -653,7 +526,7 @@ export function AdminConsole() {
                 placeholder={
                   tab === 'deposits'
                     ? 'Search by reference number or mobile...'
-                    : 'Search by account, ID, or mobile...'
+                    : 'Search by transaction ID, account, or mobile...'
                 }
                 className="w-full pl-10 pr-4 py-2 bg-white border border-[#e7e0d0] rounded-lg text-sm text-[#1a1814] focus:border-[#c29523]"
               />
@@ -712,9 +585,7 @@ export function AdminConsole() {
                   {filteredDeposits.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-6 py-10 text-center text-sm text-[#787061]">
-                        {firebaseVerified
-                          ? 'No matching deposit records found.'
-                          : 'Verify administrator Google identity above to load deposit queues.'}
+                        No matching deposit records found.
                       </td>
                     </tr>
                   ) : (
@@ -811,9 +682,7 @@ export function AdminConsole() {
                   {filteredWithdrawals.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-6 py-10 text-center text-sm text-[#787061]">
-                        {firebaseVerified
-                          ? 'No matching withdrawal records found.'
-                          : 'Verify administrator Google identity above to load withdrawal queues.'}
+                        No matching withdrawal records found.
                       </td>
                     </tr>
                   ) : (
@@ -927,7 +796,6 @@ export function AdminConsole() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Official Deposit QR */}
               <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-4">
                 <div>
                   <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
@@ -963,7 +831,7 @@ export function AdminConsole() {
                   />
                   <button
                     type="button"
-                    disabled={uploadingDepositQr || !firebaseVerified}
+                    disabled={uploadingDepositQr}
                     onClick={() => depositFileRef.current?.click()}
                     className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg disabled:opacity-60"
                   >
@@ -973,7 +841,6 @@ export function AdminConsole() {
                 </div>
               </div>
 
-              {/* Community QR */}
               <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-4">
                 <div>
                   <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
@@ -1009,7 +876,7 @@ export function AdminConsole() {
                   />
                   <button
                     type="button"
-                    disabled={uploadingCommunityQr || !firebaseVerified}
+                    disabled={uploadingCommunityQr}
                     onClick={() => communityFileRef.current?.click()}
                     className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg disabled:opacity-60"
                   >
@@ -1020,7 +887,6 @@ export function AdminConsole() {
               </div>
             </div>
 
-            {/* Community Chat Link */}
             <div className="bg-white border border-[#e7e0d0] rounded-xl p-6">
               <h3 className="font-display text-2xl font-semibold text-[#1a1814] mb-1">
                 Community Chat Link
@@ -1038,7 +904,7 @@ export function AdminConsole() {
                 />
                 <button
                   type="submit"
-                  disabled={savingChatLink || !firebaseVerified}
+                  disabled={savingChatLink}
                   className="px-5 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-medium rounded-lg whitespace-nowrap disabled:opacity-60"
                 >
                   {savingChatLink ? 'Saving...' : 'Save Link'}
@@ -1102,7 +968,7 @@ export function AdminConsole() {
                 </div>
                 <button
                   type="submit"
-                  disabled={couponBusy || !firebaseVerified}
+                  disabled={couponBusy}
                   className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-semibold rounded-lg whitespace-nowrap disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
@@ -1133,45 +999,53 @@ export function AdminConsole() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e7e0d0]">
-                    {coupons.map((c) => (
-                      <tr key={c.code} className="hover:bg-[#faf8f3]">
-                        <td className="px-6 py-3 font-mono font-semibold text-[#1a1814]">
-                          {c.code}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-[#1a1814]">
-                          {formatPhp(c.amount)}
-                        </td>
-                        <td
-                          className={`px-4 py-3 text-xs font-medium ${
-                            c.isUsed ? 'text-[#787061]' : 'text-[#166534]'
-                          }`}
-                        >
-                          {c.isUsed ? 'Redeemed' : 'Available'}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
-                          {c.usedBy ? userMobileMap.get(c.usedBy) || c.usedBy.slice(0, 10) : '—'}
-                        </td>
-                        <td className="px-6 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingAction({
-                                kind: 'delete-coupon',
-                                id: c.code,
-                                title: 'Delete Coupon',
-                                description: `Permanently delete coupon code ${c.code}?`,
-                                confirmLabel: 'Delete',
-                                tone: 'danger',
-                              })
-                            }
-                            aria-label={`Delete coupon ${c.code}`}
-                            className="p-1.5 text-[#787061] hover:text-[#991b1b] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                    {coupons.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No coupons created yet.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      coupons.map((c) => (
+                        <tr key={c.code} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 font-mono font-semibold text-[#1a1814]">
+                            {c.code}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#1a1814]">
+                            {formatPhp(c.amount)}
+                          </td>
+                          <td
+                            className={`px-4 py-3 text-xs font-medium ${
+                              c.isUsed ? 'text-[#787061]' : 'text-[#166534]'
+                            }`}
+                          >
+                            {c.isUsed ? 'Redeemed' : 'Available'}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
+                            {c.usedBy ? userMobileMap.get(c.usedBy) || c.usedBy.slice(0, 10) : '—'}
+                          </td>
+                          <td className="px-6 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingAction({
+                                  kind: 'delete-coupon',
+                                  id: c.code,
+                                  title: 'Delete Coupon',
+                                  description: `Permanently delete coupon code ${c.code}?`,
+                                  confirmLabel: 'Delete',
+                                  tone: 'danger',
+                                })
+                              }
+                              aria-label={`Delete coupon ${c.code}`}
+                              className="p-1.5 text-[#787061] hover:text-[#991b1b] rounded-md"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1179,7 +1053,7 @@ export function AdminConsole() {
           </div>
         )}
 
-        {/* ROULETTE PROFIT ANALYTICS */}
+        {/* ROULETTE AUDIT LOGS */}
         {tab === 'roulette' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1231,33 +1105,41 @@ export function AdminConsole() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e7e0d0]">
-                    {rouletteLogs.map((row) => (
-                      <tr key={row.id} className="hover:bg-[#faf8f3]">
-                        <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
-                          {formatShortDate(row.createdAt)}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
-                          {row.mobileNumber}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-[#524c41]">
-                          {row.outcome} ({row.multiplier}×)
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-[#1a1814]">
-                          {formatPhp(row.betAmount)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
-                          {formatPhp(row.payout)}
-                        </td>
-                        <td
-                          className={`px-6 py-3 text-right font-mono font-semibold tabular-nums ${
-                            row.houseProfit >= 0 ? 'text-[#166534]' : 'text-[#991b1b]'
-                          }`}
-                        >
-                          {row.houseProfit >= 0 ? '+' : ''}
-                          {formatPhp(row.houseProfit)}
+                    {rouletteLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No roulette spins logged yet.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      rouletteLogs.map((row) => (
+                        <tr key={row.id} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
+                            {formatShortDate(row.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
+                            {row.mobileNumber}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-[#524c41]">
+                            {row.outcome} ({row.multiplier}×)
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#1a1814]">
+                            {formatPhp(row.betAmount)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                            {formatPhp(row.payout)}
+                          </td>
+                          <td
+                            className={`px-6 py-3 text-right font-mono font-semibold tabular-nums ${
+                              row.houseProfit >= 0 ? 'text-[#166534]' : 'text-[#991b1b]'
+                            }`}
+                          >
+                            {row.houseProfit >= 0 ? '+' : ''}
+                            {formatPhp(row.houseProfit)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1280,25 +1162,33 @@ export function AdminConsole() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e7e0d0]">
-                  {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-[#faf8f3]">
-                      <td className="px-6 py-3 font-mono text-xs font-medium text-[#1a1814]">
-                        {u.mobileNumber}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#8c670d]">
-                        {u.referralCode}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
-                        {u.referredBy || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
-                        {formatPhp(u.balance)}
-                      </td>
-                      <td className="px-6 py-3 text-right text-xs text-[#787061] whitespace-nowrap">
-                        {formatShortDate(u.createdAt)}
+                  {users.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#787061]">
+                        No investor accounts found.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    users.map((u) => (
+                      <tr key={u.id} className="hover:bg-[#faf8f3]">
+                        <td className="px-6 py-3 font-mono text-xs font-medium text-[#1a1814]">
+                          {u.mobileNumber}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-[#8c670d]">
+                          {u.referralCode}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
+                          {u.referredBy || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
+                          {formatPhp(u.balance)}
+                        </td>
+                        <td className="px-6 py-3 text-right text-xs text-[#787061] whitespace-nowrap">
+                          {formatShortDate(u.createdAt)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

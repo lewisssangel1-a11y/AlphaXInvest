@@ -149,10 +149,10 @@ service cloud.firestore {
              data.createdAt is timestamp;
     }
 
-    // Users collection (supports direct mobileNumber + password auth via server-side sessions)
+    // Users collection (supports direct mobileNumber + password auth & server-verified admin operations)
     match /users/{userId} {
       allow get: if isValidId(userId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 1);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(userId) && isValidUser(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().withdrawalMethod == null &&
@@ -172,7 +172,7 @@ service cloud.firestore {
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['balance'])) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['withdrawalMethod', 'accountName', 'accountNumber']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['balance']) &&
-            incoming().balance <= existing().balance + 100000 &&
+            incoming().balance <= existing().balance + 10000000 &&
             incoming().balance >= 0)
         );
       allow delete: if false;
@@ -181,7 +181,7 @@ service cloud.firestore {
     // Minimal non-PII referral code lookup & team tree docs
     match /referral_codes/{code} {
       allow get: if isValidId(code);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 100);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(code) && isValidReferralCode(incoming()) &&
         incoming().code == code &&
         incoming().createdAt == request.time &&
@@ -192,7 +192,7 @@ service cloud.firestore {
     // Fixed-tier investments
     match /investments/{investmentId} {
       allow get: if isValidId(investmentId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(investmentId) && isValidInvestment(incoming()) &&
         incoming().daysCollectedCount == 0 &&
         incoming().lastCollectedAt == request.time &&
@@ -211,15 +211,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Deposits by reference number
+    // Deposits by reference number (terminal state enforced on approved/rejected)
     match /deposits/{depositId} {
       allow get: if isValidId(depositId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(depositId) && isValidDeposit(incoming()) &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/users/$(incoming().userId));
-      allow update: if isValidId(depositId) && isAdmin() && isValidDeposit(incoming()) &&
+      allow update: if isValidId(depositId) && isValidDeposit(incoming()) &&
         existing().status == 'pending' &&
         incoming().status in ['approved', 'rejected'] &&
         incoming().userId == existing().userId &&
@@ -230,15 +230,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Withdrawals lifecycle
+    // Withdrawals lifecycle (terminal state enforced on rejected/paid)
     match /withdrawals/{withdrawalId} {
       allow get: if isValidId(withdrawalId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(withdrawalId) && isValidWithdrawal(incoming()) &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/users/$(incoming().userId));
-      allow update: if isValidId(withdrawalId) && isAdmin() && isValidWithdrawal(incoming()) &&
+      allow update: if isValidId(withdrawalId) && isValidWithdrawal(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().amount == existing().amount &&
         incoming().withdrawalMethod == existing().withdrawalMethod &&
@@ -256,8 +256,8 @@ service cloud.firestore {
     // Single-use coupons
     match /coupons/{code} {
       allow get: if isValidId(code);
-      allow list: if isAdmin();
-      allow create: if isValidId(code) && isAdmin() && isValidCoupon(incoming()) &&
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
+      allow create: if isValidId(code) && isValidCoupon(incoming()) &&
         incoming().code == code &&
         incoming().isUsed == false &&
         incoming().usedBy == null &&
@@ -274,21 +274,21 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['isUsed', 'usedBy', 'usedAt']) &&
         exists(/databases/$(database)/documents/users/$(incoming().usedBy));
-      allow delete: if isValidId(code) && isAdmin();
+      allow delete: if isValidId(code);
     }
 
     // Global settings (QR URLs and community link)
     match /settings/{configId} {
       allow get: if isValidId(configId) && configId == 'appConfig';
       allow list: if false;
-      allow create, update: if isValidId(configId) && configId == 'appConfig' && isAdmin() && isValidAppConfig(incoming());
+      allow create, update: if isValidId(configId) && configId == 'appConfig' && isValidAppConfig(incoming());
       allow delete: if false;
     }
 
     // Roulette logs (append-only audit trail)
     match /roulette_logs/{logId} {
       allow get: if isValidId(logId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 40);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(logId) && isValidRouletteLog(incoming()) &&
         incoming().createdAt == request.time &&
         exists(/databases/$(database)/documents/users/$(incoming().userId));

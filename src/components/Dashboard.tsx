@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -10,20 +10,11 @@ import {
   LogOut,
   Menu,
   QrCode,
+  RefreshCw,
   Ticket,
   Users,
   X,
 } from 'lucide-react';
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   formatPhp,
   formatShortDate,
@@ -35,16 +26,14 @@ import {
 import {
   AppConfig,
   DepositRecord,
-  fetchAppConfig,
+  fetchPortfolio,
   fetchUserReferrals,
   InvestmentRecord,
-  mapUserDoc,
   purchaseInvestment,
   redeemCoupon,
   ReferralEntry,
   RouletteLogRecord,
   savePayoutAccount,
-  settleMaturedInvestments,
   SettlementSummary,
   signOutInvestor,
   submitDeposit,
@@ -102,6 +91,8 @@ export function Dashboard({
   });
   const [communityModalOpen, setCommunityModalOpen] = useState(showWelcomeCommunityModal);
   const [settlementNotice, setSettlementNotice] = useState<SettlementSummary | null>(null);
+  const [dataError, setDataError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
   const [depositQrFailed, setDepositQrFailed] = useState(false);
 
@@ -135,176 +126,49 @@ export function Dashboard({
   // Referral copy state
   const [copiedRef, setCopiedRef] = useState(false);
 
-  const uid = initialProfile.id;
-
-  // Live Firestore subscriptions (strictly scoped by UID + bounded limits)
-  useEffect(() => {
-    const unsubUser = onSnapshot(
-      doc(db, 'users', uid),
-      (snap) => {
-        if (snap.exists()) {
-          const mapped = mapUserDoc(snap.id, snap.data());
-          setProfile(mapped);
-          if (mapped.withdrawalMethod) setPayoutMethod(mapped.withdrawalMethod);
-        }
-      },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
-    );
-
-    const invQ = query(
-      collection(db, 'investments'),
-      where('userId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
-    const unsubInv = onSnapshot(
-      invQ,
-      (snap) => {
-        setInvestments(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              planName: String(x.planName ?? ''),
-              cost: Number(x.cost ?? 0),
-              dailyReturn: Number(x.dailyReturn ?? 0),
-              daysRemaining: Number(x.daysRemaining ?? 0),
-              daysCollectedCount: Number(x.daysCollectedCount ?? 0),
-              lastCollectedAt: x.lastCollectedAt ?? null,
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'investments')
-    );
-
-    const depQ = query(
-      collection(db, 'deposits'),
-      where('userId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
-    const unsubDep = onSnapshot(
-      depQ,
-      (snap) => {
-        setDeposits(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              amount: Number(x.amount ?? 0),
-              referenceNumber: String(x.referenceNumber ?? ''),
-              status: x.status as DepositRecord['status'],
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'deposits')
-    );
-
-    const wdQ = query(
-      collection(db, 'withdrawals'),
-      where('userId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
-    const unsubWd = onSnapshot(
-      wdQ,
-      (snap) => {
-        setWithdrawals(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              amount: Number(x.amount ?? 0),
-              withdrawalMethod: x.withdrawalMethod as 'GCash' | 'Maya',
-              accountName: String(x.accountName ?? ''),
-              accountNumber: String(x.accountNumber ?? ''),
-              status: x.status as WithdrawalRecord['status'],
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
-    );
-
-    const logQ = query(
-      collection(db, 'roulette_logs'),
-      where('userId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(40)
-    );
-    const unsubLogs = onSnapshot(
-      logQ,
-      (snap) => {
-        setRouletteLogs(
-          snap.docs.map((d) => {
-            const x = d.data();
-            return {
-              id: d.id,
-              userId: String(x.userId ?? ''),
-              mobileNumber: String(x.mobileNumber ?? ''),
-              betAmount: Number(x.betAmount ?? 0),
-              outcome: String(x.outcome ?? ''),
-              multiplier: Number(x.multiplier ?? 0),
-              payout: Number(x.payout ?? 0),
-              playerProfit: Number(x.playerProfit ?? 0),
-              houseProfit: Number(x.houseProfit ?? 0),
-              createdAt: x.createdAt ?? null,
-            };
-          })
-        );
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'roulette_logs')
-    );
-
-    const unsubConfig = onSnapshot(
-      doc(db, 'settings', 'appConfig'),
-      (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          setConfig({
-            activeDepositQrUrl: typeof d.activeDepositQrUrl === 'string' ? d.activeDepositQrUrl : '',
-            communityChatLink: typeof d.communityChatLink === 'string' ? d.communityChatLink : '',
-            communityQrUrl: typeof d.communityQrUrl === 'string' ? d.communityQrUrl : '',
-          });
-          setDepositQrFailed(false);
-        }
-      },
-      () => {
-        // Fallback read handled gracefully if snapshot unavailable
+  const loadPortfolio = useCallback(async (settle = false) => {
+    setRefreshing(true);
+    try {
+      const payload = await fetchPortfolio(settle);
+      setProfile(payload.profile);
+      if (payload.profile.withdrawalMethod) {
+        setPayoutMethod(payload.profile.withdrawalMethod);
       }
-    );
+      if (payload.profile.accountName && !accountName) {
+        setAccountName(payload.profile.accountName);
+      }
+      if (payload.profile.accountNumber && !accountNumber) {
+        setAccountNumber(payload.profile.accountNumber);
+      }
+      setInvestments(payload.investments);
+      setDeposits(payload.deposits);
+      setWithdrawals(payload.withdrawals);
+      setRouletteLogs(payload.rouletteLogs);
+      setConfig(payload.config);
+      setDepositQrFailed(false);
+      setDataError('');
+      if (payload.settlement.cyclesSettled > 0) {
+        setSettlementNotice(payload.settlement);
+      }
+    } catch (err) {
+      setDataError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load live portfolio data from Supabase.'
+      );
+    } finally {
+      setRefreshing(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    // Trigger initial config read & 24-hour auto-settlement
-    void fetchAppConfig().then((cfg) => setConfig(cfg));
-    void settleMaturedInvestments(uid)
-      .then((summary) => {
-        if (summary.cyclesSettled > 0) {
-          setSettlementNotice(summary);
-        }
-      })
-      .catch((err) => console.error('Auto-settlement notice:', err));
-
-    return () => {
-      unsubUser();
-      unsubInv();
-      unsubDep();
-      unsubWd();
-      unsubLogs();
-      unsubConfig();
-    };
-  }, [uid]);
+  useEffect(() => {
+    void loadPortfolio(true);
+  }, [loadPortfolio]);
 
   useEffect(() => {
     if (activeTab === 'team' && profile.referralCode) {
-      void fetchUserReferrals(profile.referralCode)
+      void fetchUserReferrals()
         .then(setReferrals)
         .catch(() => setReferrals([]));
     }
@@ -345,12 +209,13 @@ export function Dashboard({
     setPlanBusy(true);
     setPlanMessage(null);
     try {
-      await purchaseInvestment(uid, pendingTier);
+      await purchaseInvestment(pendingTier);
       setPlanMessage({
         type: 'ok',
         text: `Allocated ${pendingTier.name} (${formatPhp(pendingTier.cost)}). Daily yield begins after 24 hours.`,
       });
       setPendingTier(null);
+      await loadPortfolio(false);
     } catch (err) {
       setPlanMessage({
         type: 'err',
@@ -367,13 +232,14 @@ export function Dashboard({
     setDepositBusy(true);
     try {
       const amount = Number(depositAmount);
-      await submitDeposit(uid, amount, referenceNumber);
+      await submitDeposit(amount, referenceNumber);
       setDepositAmount('');
       setReferenceNumber('');
       setDepositMsg({
         type: 'ok',
         text: 'Deposit reference submitted. Balance updates once an administrator approves your transaction.',
       });
+      await loadPortfolio(false);
     } catch (err) {
       setDepositMsg({
         type: 'err',
@@ -388,12 +254,13 @@ export function Dashboard({
     e.preventDefault();
     setPayoutSaveMsg(null);
     try {
-      await savePayoutAccount(uid, {
+      await savePayoutAccount({
         withdrawalMethod: payoutMethod,
         accountName,
         accountNumber,
       });
       setPayoutSaveMsg({ type: 'ok', text: 'Default payout account updated.' });
+      await loadPortfolio(false);
     } catch (err) {
       setPayoutSaveMsg({
         type: 'err',
@@ -407,7 +274,7 @@ export function Dashboard({
     setWithdrawMsg(null);
     setWithdrawBusy(true);
     try {
-      await submitWithdrawal(uid, {
+      await submitWithdrawal({
         amount: Number(withdrawAmount),
         withdrawalMethod: payoutMethod,
         accountName,
@@ -418,6 +285,7 @@ export function Dashboard({
         type: 'ok',
         text: 'Withdrawal submitted and reserved from your wallet balance pending review.',
       });
+      await loadPortfolio(false);
     } catch (err) {
       setWithdrawMsg({
         type: 'err',
@@ -433,12 +301,13 @@ export function Dashboard({
     setCouponMsg(null);
     setCouponBusy(true);
     try {
-      const credited = await redeemCoupon(uid, couponInput);
+      const credited = await redeemCoupon(couponInput);
       setCouponInput('');
       setCouponMsg({
         type: 'ok',
         text: `Coupon redeemed. ${formatPhp(credited)} has been credited to your wallet balance.`,
       });
+      await loadPortfolio(false);
     } catch (err) {
       setCouponMsg({
         type: 'err',
@@ -595,7 +464,16 @@ export function Dashboard({
             </h1>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadPortfolio(false)}
+              disabled={refreshing}
+              aria-label="Refresh portfolio"
+              className="p-2 rounded-lg text-[#524c41] hover:bg-[#f5efe0] disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
             <div className="hidden sm:block text-right">
               <p className="text-[11px] text-[#787061]">Wallet Balance</p>
               <p className="font-mono text-sm font-semibold text-[#1a1814] tabular-nums">
@@ -613,6 +491,11 @@ export function Dashboard({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1240px] w-full mx-auto space-y-6">
+          {dataError && (
+            <div className="bg-[#fef2f2] border border-[#fecaca] rounded-xl px-5 py-3.5 text-sm text-[#991b1b]">
+              {dataError}
+            </div>
+          )}
           {settlementNotice && settlementNotice.cyclesSettled > 0 && (
             <div className="bg-[#f9f3e3] border border-[#d5c8ad] rounded-xl px-5 py-3.5 flex items-center justify-between gap-4">
               <p className="text-sm text-[#1a1814]">
@@ -649,7 +532,7 @@ export function Dashboard({
                       {formatPhp(profile.balance)}
                     </h2>
                     <p className="text-sm text-[#524c41] mt-2 max-w-md leading-relaxed">
-                      Live balance verified in Cloud Firestore. Completed 24-hour cycles credit automatically whenever you open your account.
+                      Live balance verified in Supabase PostgreSQL. Completed 24-hour cycles credit automatically whenever you open your account.
                     </p>
                   </div>
 
@@ -1329,7 +1212,7 @@ export function Dashboard({
                   Redeem Credit Coupon
                 </h2>
                 <p className="text-sm text-[#524c41] mt-1">
-                  Enter an official single-use AlphaXInvest coupon code to credit your wallet balance instantly via Firestore transaction.
+                  Enter an official single-use AlphaXInvest coupon code to credit your wallet balance instantly via database transaction.
                 </p>
               </div>
 
@@ -1379,7 +1262,11 @@ export function Dashboard({
 
           {/* ROULETTE TAB */}
           {activeTab === 'roulette' && (
-            <RoulettePanel profile={profile} logs={rouletteLogs} />
+            <RoulettePanel
+              profile={profile}
+              logs={rouletteLogs}
+              onSpun={() => void loadPortfolio(false)}
+            />
           )}
         </main>
       </div>

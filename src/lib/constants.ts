@@ -85,10 +85,8 @@ export const ROULETTE_DISPLAY_SEGMENTS = [
   { label: '5×', name: 'Crown Jackpot', multiplier: 5, fill: '#1A1814', text: '#E7CB78' },
 ];
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
 export const REFERRAL_SIGNUP_BONUS = 30;
 
-// Blueprint-synchronized regex patterns and constraints
 export const MOBILE_REGEX = /^[0-9+]+$/;
 export const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 export const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -151,36 +149,13 @@ export function formatPhp(amount: number): string {
 
 export function normalizeMobile(input: string): string {
   const cleaned = input.replace(/[^0-9+]/g, '').trim();
-  if (cleaned.startsWith('+639') && cleaned.length === 13) {
-    return '0' + cleaned.slice(3);
-  }
-  if (cleaned.startsWith('639') && cleaned.length === 12) {
-    return '0' + cleaned.slice(2);
-  }
+  if (cleaned.startsWith('+639') && cleaned.length === 13) return '0' + cleaned.slice(3);
+  if (cleaned.startsWith('639') && cleaned.length === 12) return '0' + cleaned.slice(2);
   return cleaned;
 }
 
 export function isValidMobile(mobile: string): boolean {
   return mobile.length >= 10 && mobile.length <= 15 && MOBILE_REGEX.test(mobile);
-}
-
-export function maskMobile(mobile: string): string {
-  if (mobile.length < 7) return mobile;
-  return `${mobile.slice(0, 4)}****${mobile.slice(-3)}`;
-}
-
-export function mobileToAuthEmail(mobile: string): string {
-  const digits = mobile.replace(/\D/g, '');
-  return `${digits}@investors.alphaxinvest.ph`;
-}
-
-export function generateReferralCode(seed?: string): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
-  const rand = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
-  const prefix = seed ? seed.replace(/\D/g, '').slice(-2) : 'AX';
-  return `AX${prefix}${rand}`.slice(0, 10).toUpperCase();
 }
 
 export function isSafeHttpUrl(url: string): boolean {
@@ -193,63 +168,10 @@ export function isSafeHttpUrl(url: string): boolean {
   }
 }
 
-export async function hashPasswordPbkdf2(password: string, existingSaltHex?: string): Promise<string> {
-  const enc = new TextEncoder();
-  const saltBytes = existingSaltHex
-    ? new Uint8Array(existingSaltHex.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16)))
-    : crypto.getRandomValues(new Uint8Array(16));
-  const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
-
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  );
-
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: saltBytes,
-      iterations: 100_000,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    256
-  );
-
-  const hashHex = Array.from(new Uint8Array(derivedBits), (b) =>
-    b.toString(16).padStart(2, '0')
-  ).join('');
-
-  return `pbkdf2$${saltHex}$${hashHex}`;
-}
-
-export async function verifyPasswordPbkdf2(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split('$');
-  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
-  const computed = await hashPasswordPbkdf2(password, parts[1]);
-  if (computed.length !== stored.length) return false;
-  let diff = 0;
-  for (let i = 0; i < computed.length; i++) {
-    diff |= computed.charCodeAt(i) ^ stored.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-export function timestampToDate(val: unknown): Date | null {
-  if (!val) return null;
-  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
-    return (val as { toDate: () => Date }).toDate();
-  }
-  if (val instanceof Date) return val;
-  return null;
-}
-
 export function formatShortDate(val: unknown): string {
-  const d = timestampToDate(val);
-  if (!d) return '—';
+  if (!val) return '—';
+  const d = val instanceof Date ? val : new Date(String(val));
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('en-PH', {
     month: 'short',
     day: 'numeric',

@@ -248,7 +248,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           </form>
 
           <p className="mt-8 text-xs text-[#787061] text-center">
-            All wallet balances, plans, and requests settle directly against Cloud Firestore transactions.
+            All wallet balances, plans, and requests settle directly against Supabase PostgreSQL transactions.
           </p>
         </div>
       </div>
