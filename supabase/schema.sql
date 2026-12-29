@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   id TEXT PRIMARY KEY,
   mobile_number TEXT UNIQUE NOT NULL,
   password TEXT NOT NULL,
-  balance NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (balance >= 0),
+  balance NUMERIC(14, 2) NOT NULL DEFAULT 0 CONSTRAINT chk_users_balance_non_negative CHECK (balance >= 0),
   referral_code TEXT UNIQUE NOT NULL,
   referred_by TEXT,
   withdrawal_method TEXT CHECK (withdrawal_method IS NULL OR withdrawal_method IN ('GCash', 'Maya')),
@@ -55,7 +55,9 @@ CREATE INDEX IF NOT EXISTS idx_deposits_ref ON public.deposits(reference_number)
 CREATE TABLE IF NOT EXISTS public.withdrawals (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  amount NUMERIC(14, 2) NOT NULL CHECK (amount >= 100 AND amount <= 10000000),
+  amount NUMERIC(14, 2) NOT NULL CONSTRAINT chk_withdrawals_amount_min CHECK (amount >= 150 AND amount <= 10000000),
+  fee_amount NUMERIC(14, 2) NOT NULL DEFAULT 0 CONSTRAINT chk_withdrawals_fee_non_negative CHECK (fee_amount >= 0),
+  total_deducted NUMERIC(14, 2) NOT NULL DEFAULT 0 CONSTRAINT chk_withdrawals_total_gte_amount CHECK (total_deducted >= amount),
   withdrawal_method TEXT NOT NULL CHECK (withdrawal_method IN ('GCash', 'Maya')),
   account_name TEXT NOT NULL,
   account_number TEXT NOT NULL,
@@ -416,32 +418,53 @@ CREATE OR REPLACE FUNCTION public.submit_withdrawal(
   p_method TEXT,
   p_account_name TEXT,
   p_account_number TEXT
-) RETURNS UUID
+) RETURNS TABLE(
+  withdrawal_id UUID,
+  amount NUMERIC(14, 2),
+  fee_amount NUMERIC(14, 2),
+  total_deducted NUMERIC(14, 2)
+)
 LANGUAGE plpgsql
 SECURITY DEFINER
 AS $$
 DECLARE
-  v_balance NUMERIC(14, 2);
+  v_amount NUMERIC(14, 2);
+  v_fee NUMERIC(14, 2);
+  v_total NUMERIC(14, 2);
   v_wd_id UUID;
 BEGIN
-  SELECT balance INTO v_balance FROM public.users WHERE id = p_user_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'USER_NOT_FOUND';
+  IF p_amount IS NULL OR p_amount < 150 OR p_amount > 10000000 THEN
+    RAISE EXCEPTION 'MIN_WITHDRAWAL';
   END IF;
-  IF v_balance < p_amount THEN
+
+  IF p_method NOT IN ('GCash', 'Maya') THEN
+    RAISE EXCEPTION 'INVALID_METHOD';
+  END IF;
+
+  v_amount := ROUND(p_amount, 2);
+  v_fee := ROUND(v_amount * 0.05, 2);
+  v_total := ROUND(v_amount + v_fee, 2);
+
+  UPDATE public.users
+    SET balance = ROUND(balance - v_total, 2)
+    WHERE id = p_user_id
+      AND balance >= v_total;
+
+  IF NOT FOUND THEN
+    IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_user_id) THEN
+      RAISE EXCEPTION 'USER_NOT_FOUND';
+    END IF;
     RAISE EXCEPTION 'INSUFFICIENT_BALANCE';
   END IF;
 
-  UPDATE public.users SET balance = ROUND(balance - p_amount, 2) WHERE id = p_user_id;
-
   INSERT INTO public.withdrawals (
-    user_id, amount, withdrawal_method, account_name, account_number, status, created_at
+    user_id, amount, fee_amount, total_deducted, withdrawal_method, account_name, account_number, status, created_at
   ) VALUES (
-    p_user_id, ROUND(p_amount, 2), p_method, p_account_name, p_account_number, 'pending', now()
+    p_user_id, v_amount, v_fee, v_total, p_method, p_account_name, p_account_number, 'pending', now()
   )
   RETURNING id INTO v_wd_id;
 
-  RETURN v_wd_id;
+  RETURN QUERY SELECT v_wd_id, v_amount, v_fee, v_total;
 END;
 $$;
 
@@ -592,6 +615,7 @@ SECURITY DEFINER
 AS $$
 DECLARE
   v_wd RECORD;
+  v_refund NUMERIC(14, 2);
 BEGIN
   SELECT * INTO v_wd FROM public.withdrawals WHERE id = p_withdrawal_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -601,7 +625,12 @@ BEGIN
     RAISE EXCEPTION 'NOT_PENDING';
   END IF;
 
-  UPDATE public.users SET balance = ROUND(balance + v_wd.amount, 2) WHERE id = v_wd.user_id;
+  v_refund := COALESCE(
+    NULLIF(v_wd.total_deducted, 0),
+    ROUND(v_wd.amount + COALESCE(v_wd.fee_amount, 0), 2)
+  );
+
+  UPDATE public.users SET balance = ROUND(balance + v_refund, 2) WHERE id = v_wd.user_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'USER_NOT_FOUND';
   END IF;

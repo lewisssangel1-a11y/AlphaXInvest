@@ -13,6 +13,8 @@ const ADMIN_COOKIE_NAME = 'alphax_admin_session';
 const ADMIN_SESSION_MAX_AGE_SEC = 8 * 60 * 60;
 
 const REFERRAL_SIGNUP_BONUS = 30;
+const WITHDRAWAL_MIN_AMOUNT = 150;
+const WITHDRAWAL_FEE_RATE = 0.05;
 const MOBILE_REGEX = /^[0-9+]+$/;
 const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -303,10 +305,17 @@ function mapDeposit(row: Record<string, unknown>) {
 }
 
 function mapWithdrawal(row: Record<string, unknown>) {
+  const amount = Number(row.amount ?? 0);
+  const feeAmount = Number(row.fee_amount ?? 0);
+  const rawTotal = row.total_deducted != null ? Number(row.total_deducted) : 0;
+  const totalDeducted =
+    rawTotal > 0 ? rawTotal : Math.round((amount + feeAmount) * 100) / 100;
   return {
     id: String(row.id),
     userId: String(row.user_id),
-    amount: Number(row.amount ?? 0),
+    amount,
+    feeAmount,
+    totalDeducted,
     withdrawalMethod: String(row.withdrawal_method) as 'GCash' | 'Maya',
     accountName: String(row.account_name ?? ''),
     accountNumber: String(row.account_number ?? ''),
@@ -779,13 +788,14 @@ export function createApiApp(): express.Express {
   app.post('/api/withdrawals', requireUserSession, async (req: AuthedUserRequest, res) => {
     try {
       const sb = getSupabase();
-      const amount = Number(req.body?.amount);
+      const rawAmount = Number(req.body?.amount);
       const method = req.body?.withdrawalMethod;
       const accountName = typeof req.body?.accountName === 'string' ? req.body.accountName.trim() : '';
       const accountNumber = typeof req.body?.accountNumber === 'string' ? req.body.accountNumber.trim() : '';
 
-      if (!Number.isFinite(amount) || amount < 100 || amount > 10_000_000) {
-        res.status(400).json({ error: 'Minimum withdrawal is ₱100.' });
+      // Strictly ignore any client-supplied fee or total values; recompute authoritatively on server + DB.
+      if (!Number.isFinite(rawAmount) || rawAmount < WITHDRAWAL_MIN_AMOUNT || rawAmount > 10_000_000) {
+        res.status(400).json({ error: 'Minimum withdrawal is ₱150.00.' });
         return;
       }
       if (method !== 'GCash' && method !== 'Maya') {
@@ -801,22 +811,51 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const { error } = await sb.rpc('submit_withdrawal', {
+      const amount = Math.round(rawAmount * 100) / 100;
+      const expectedFee = Math.round(amount * WITHDRAWAL_FEE_RATE * 100) / 100;
+      const expectedTotal = Math.round((amount + expectedFee) * 100) / 100;
+
+      const { data: rpcRows, error } = await sb.rpc('submit_withdrawal', {
         p_user_id: req.userId!,
-        p_amount: Math.round(amount * 100) / 100,
+        p_amount: amount,
         p_method: method,
         p_account_name: accountName,
         p_account_number: accountNumber,
       });
       if (error) {
-        if (error.message.includes('INSUFFICIENT_BALANCE')) {
-          res.status(400).json({ error: 'Insufficient wallet balance for this withdrawal.' });
+        if (error.message.includes('MIN_WITHDRAWAL')) {
+          res.status(400).json({ error: 'Minimum withdrawal is ₱150.00.' });
+          return;
+        }
+        if (error.message.includes('USER_NOT_FOUND')) {
+          res.status(404).json({ error: 'Account not found.' });
+          return;
+        }
+        if (
+          error.message.includes('INSUFFICIENT_BALANCE') ||
+          error.code === '23514' ||
+          error.message.includes('chk_users_balance_non_negative')
+        ) {
+          res.status(400).json({
+            error: `Insufficient wallet balance. Withdrawing ₱${amount.toFixed(2)} requires at least ₱${expectedTotal.toFixed(2)} (includes ₱${expectedFee.toFixed(2)} 5% processing fee).`,
+          });
           return;
         }
         throw error;
       }
 
-      res.status(201).json({ ok: true });
+      const row = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+      const finalAmount = Number(row?.amount ?? amount);
+      const finalFee = Number(row?.fee_amount ?? expectedFee);
+      const finalTotal = Number(row?.total_deducted ?? expectedTotal);
+
+      res.status(201).json({
+        ok: true,
+        id: row?.withdrawal_id ? String(row.withdrawal_id) : undefined,
+        amount: finalAmount,
+        feeAmount: finalFee,
+        totalDeducted: finalTotal,
+      });
     } catch (err) {
       handleServerError(res, err, 'Unable to submit withdrawal request.');
     }

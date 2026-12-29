@@ -265,7 +265,10 @@ export function AdminConsole() {
           break;
         case 'reject-withdrawal':
           await adminRejectWithdrawal(pendingAction.id);
-          setQueueMsg({ type: 'ok', text: 'Withdrawal rejected and reserved amount refunded.' });
+          setQueueMsg({
+            type: 'ok',
+            text: 'Withdrawal rejected and full total deducted (payout + 5% fee) refunded.',
+          });
           break;
         case 'paid-withdrawal':
           await adminMarkWithdrawalPaid(pendingAction.id);
@@ -691,7 +694,9 @@ export function AdminConsole() {
                     <th className="text-left px-6 py-3">Date</th>
                     <th className="text-left px-4 py-3">Investor</th>
                     <th className="text-left px-4 py-3">Payout Destination</th>
-                    <th className="text-right px-4 py-3">Amount</th>
+                    <th className="text-right px-4 py-3">Requested Payout</th>
+                    <th className="text-right px-4 py-3">5% Fee</th>
+                    <th className="text-right px-4 py-3">Total Deducted</th>
                     <th className="text-left px-4 py-3">Status</th>
                     <th className="text-right px-6 py-3">Actions</th>
                   </tr>
@@ -699,7 +704,7 @@ export function AdminConsole() {
                 <tbody className="divide-y divide-[#e7e0d0]">
                   {filteredWithdrawals.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-sm text-[#787061]">
+                      <td colSpan={8} className="px-6 py-10 text-center text-sm text-[#787061]">
                         No matching withdrawal records found.
                       </td>
                     </tr>
@@ -716,8 +721,14 @@ export function AdminConsole() {
                           {wd.withdrawalMethod} · {wd.accountName} ·{' '}
                           <span className="font-mono text-[#524c41]">{wd.accountNumber}</span>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
+                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814] whitespace-nowrap">
                           {formatPhp(wd.amount)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs text-[#524c41] whitespace-nowrap">
+                          {formatPhp(wd.feeAmount)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#8c670d] whitespace-nowrap">
+                          {formatPhp(wd.totalDeducted)}
                         </td>
                         <td
                           className={`px-4 py-3 text-xs font-medium capitalize ${
@@ -740,7 +751,7 @@ export function AdminConsole() {
                                     kind: 'approve-withdrawal',
                                     id: wd.id,
                                     title: 'Approve Withdrawal',
-                                    description: `Approve ${formatPhp(wd.amount)} payout to ${wd.withdrawalMethod} (${wd.accountNumber})?`,
+                                    description: `Approve ${formatPhp(wd.amount)} net payout to ${wd.withdrawalMethod} (${wd.accountNumber})? (${formatPhp(wd.totalDeducted)} was reserved including ${formatPhp(wd.feeAmount)} 5% fee.)`,
                                     confirmLabel: 'Approve',
                                     tone: 'gold',
                                   })
@@ -756,7 +767,7 @@ export function AdminConsole() {
                                     kind: 'reject-withdrawal',
                                     id: wd.id,
                                     title: 'Reject & Refund Withdrawal',
-                                    description: `Reject this request and refund the reserved ${formatPhp(wd.amount)} back to the investor wallet?`,
+                                    description: `Reject this request and refund the full ${formatPhp(wd.totalDeducted)} (${formatPhp(wd.amount)} payout + ${formatPhp(wd.feeAmount)} 5% fee) back to the investor wallet?`,
                                     confirmLabel: 'Reject & Refund',
                                     tone: 'danger',
                                   })
@@ -775,7 +786,7 @@ export function AdminConsole() {
                                   kind: 'paid-withdrawal',
                                   id: wd.id,
                                   title: 'Mark Withdrawal as Paid',
-                                  description: `Confirm that ${formatPhp(wd.amount)} has been sent to ${wd.withdrawalMethod} (${wd.accountNumber})?`,
+                                  description: `Confirm that ${formatPhp(wd.amount)} net payout has been sent to ${wd.withdrawalMethod} (${wd.accountNumber})?`,
                                   confirmLabel: 'Mark as Paid',
                                   tone: 'neutral',
                                 })

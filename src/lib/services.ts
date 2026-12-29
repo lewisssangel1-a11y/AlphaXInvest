@@ -46,6 +46,8 @@ export interface WithdrawalRecord {
   id: string;
   userId: string;
   amount: number;
+  feeAmount: number;
+  totalDeducted: number;
   withdrawalMethod: 'GCash' | 'Maya';
   accountName: string;
   accountNumber: string;
@@ -316,20 +318,31 @@ export async function savePayoutAccount(payload: {
   });
 }
 
+export interface SubmitWithdrawalResult {
+  amount: number;
+  feeAmount: number;
+  totalDeducted: number;
+}
+
 export async function submitWithdrawal(payload: {
   amount: number;
   withdrawalMethod: 'GCash' | 'Maya';
   accountName: string;
   accountNumber: string;
-}): Promise<void> {
+}): Promise<SubmitWithdrawalResult> {
   const parsed = WithdrawalSchema.safeParse(payload);
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message || 'Invalid withdrawal request.');
   }
-  await apiJson('/api/withdrawals', {
+  const data = await apiJson<SubmitWithdrawalResult>('/api/withdrawals', {
     method: 'POST',
     body: JSON.stringify(parsed.data),
   });
+  return {
+    amount: Number(data.amount ?? parsed.data.amount),
+    feeAmount: Number(data.feeAmount ?? 0),
+    totalDeducted: Number(data.totalDeducted ?? parsed.data.amount),
+  };
 }
 
 export async function redeemCoupon(rawCode: string): Promise<number> {

@@ -130,8 +130,27 @@ export const DepositSchema = z.object({
     .regex(REF_NUM_REGEX, 'Use letters, numbers, hyphens, or underscores only.'),
 });
 
+export const WITHDRAWAL_MIN_AMOUNT = 150;
+export const WITHDRAWAL_FEE_RATE = 0.05;
+
+export interface WithdrawalBreakdown {
+  amount: number;
+  feeAmount: number;
+  totalDeducted: number;
+}
+
+export function calculateWithdrawalBreakdown(rawAmount: number): WithdrawalBreakdown {
+  const safe = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) / 100 : 0;
+  const feeAmount = Math.round(safe * WITHDRAWAL_FEE_RATE * 100) / 100;
+  const totalDeducted = Math.round((safe + feeAmount) * 100) / 100;
+  return { amount: safe, feeAmount, totalDeducted };
+}
+
 export const WithdrawalSchema = z.object({
-  amount: z.number().min(100, 'Minimum withdrawal is ₱100.').max(10_000_000),
+  amount: z
+    .number()
+    .min(WITHDRAWAL_MIN_AMOUNT, 'Minimum withdrawal is ₱150.00.')
+    .max(10_000_000),
   withdrawalMethod: z.enum(['GCash', 'Maya']),
   accountName: z.string().trim().min(2, 'Enter the recipient account name.').max(120),
   accountNumber: z

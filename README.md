@@ -43,8 +43,21 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
   - `POST /api/milestones/claim` (server-side volume validation + atomic balance credit)
   - `GET /api/admin/overview` (includes read visibility for `referralBonuses` and `milestoneClaims` in `/admin2026`)
 
+### 5. Withdrawal Rules, 5% Additive Fee & Negative-Balance Safeguards
+- **Migration (`supabase/migrations/20261229_withdrawal_fee_and_guards.sql`)**: Updates `public.withdrawals`, enforces `chk_users_balance_non_negative CHECK (balance >= 0)` on `public.users.balance`, recreates `public.submit_withdrawal`, and updates `public.admin_reject_withdrawal`.
+- **Minimum Withdrawal**: `₱150.00` minimum enforced on the client, Express/Vercel API (`POST /api/withdrawals`), SQL RPC (`submit_withdrawal`), and table check constraint (`chk_withdrawals_amount_min CHECK (amount >= 150 AND amount <= 10000000) NOT VALID` so historical records stay intact).
+- **5% Additive Processing Fee**: Recomputed strictly server-side inside both `/api/withdrawals` and PostgreSQL (never trusting client-submitted fee or total values):
+  - `fee_amount = ROUND(amount * 0.05, 2)`
+  - `total_deducted = ROUND(amount + fee_amount, 2)`
+  - Example: Withdrawing `₱150.00` requires at least `₱157.50` (`₱150.00` net payout + `₱7.50` fee). Net payout to GCash/Maya remains `₱150.00`.
+- **Schema Columns (`public.withdrawals`)**: `amount` (requested/net payout), `fee_amount` (5% fee, `>= 0`), and `total_deducted` (`>= amount`).
+- **Atomic Conditional Debit & Double-Spend Protection**: `submit_withdrawal` deducts `total_deducted` using a single atomic conditional update (`UPDATE public.users SET balance = ROUND(balance - v_total, 2) WHERE id = p_user_id AND balance >= v_total`). Zero updated rows immediately abort with `INSUFFICIENT_BALANCE` without creating a withdrawal record, backed by PostgreSQL `CHECK (balance >= 0)`.
+- **Full Refund on Rejection (`/admin2026`)**: Rejecting a pending withdrawal calls `admin_reject_withdrawal`, which atomically refunds the full `total_deducted` (`amount + fee_amount`) back to `public.users.balance`.
+
 ## Setup Instructions
-1. Open your Supabase project → **SQL Editor**, paste the contents of `supabase/schema.sql` (fresh setup) or `supabase/migrations/20261229_referral_and_milestones.sql` (existing database), and run it once.
+1. Open your Supabase project → **SQL Editor**:
+   - Fresh setup: paste and run `supabase/schema.sql`.
+   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql` and `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`.
 2. Add the following environment variables in **Settings → Secrets** (never commit literal keys; see `.env.example`):
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`

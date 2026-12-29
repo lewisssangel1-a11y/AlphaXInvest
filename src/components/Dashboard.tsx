@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  calculateWithdrawalBreakdown,
   formatPhp,
   formatShortDate,
   INVESTMENT_TIERS,
@@ -26,6 +27,8 @@ import {
   MILESTONE_TIERS,
   REFERRAL_BONUS_RATES,
   REFERRAL_SIGNUP_BONUS,
+  WITHDRAWAL_FEE_RATE,
+  WITHDRAWAL_MIN_AMOUNT,
 } from '../lib/constants';
 import {
   AppConfig,
@@ -262,6 +265,29 @@ export function Dashboard({
     [downlineMembers, downlineFilter]
   );
 
+  const hasWithdrawInput = withdrawAmount.trim().length > 0;
+  const parsedWithdrawAmount = hasWithdrawInput ? Number(withdrawAmount) : 0;
+  const withdrawBreakdown = useMemo(
+    () => calculateWithdrawalBreakdown(parsedWithdrawAmount),
+    [parsedWithdrawAmount]
+  );
+  const withdrawValidationError = useMemo(() => {
+    if (!hasWithdrawInput) return null;
+    if (!Number.isFinite(parsedWithdrawAmount) || parsedWithdrawAmount < WITHDRAWAL_MIN_AMOUNT) {
+      return 'Minimum withdrawal is ₱150.00 (requires at least ₱157.50 balance with 5% fee).';
+    }
+    if (profile.balance < withdrawBreakdown.totalDeducted) {
+      return `Insufficient wallet balance. Withdrawing ${formatPhp(withdrawBreakdown.amount)} requires at least ${formatPhp(withdrawBreakdown.totalDeducted)} (includes ${formatPhp(withdrawBreakdown.feeAmount)} 5% fee).`;
+    }
+    return null;
+  }, [hasWithdrawInput, parsedWithdrawAmount, profile.balance, withdrawBreakdown]);
+  const canSubmitWithdraw =
+    !withdrawBusy &&
+    hasWithdrawInput &&
+    Number.isFinite(parsedWithdrawAmount) &&
+    parsedWithdrawAmount >= WITHDRAWAL_MIN_AMOUNT &&
+    profile.balance >= withdrawBreakdown.totalDeducted;
+
   const referralUrl = `${window.location.origin}/?ref=${profile.referralCode}`;
 
   const navItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -342,9 +368,13 @@ export function Dashboard({
   async function handleWithdrawSubmit(e: React.FormEvent) {
     e.preventDefault();
     setWithdrawMsg(null);
+    if (withdrawValidationError) {
+      setWithdrawMsg({ type: 'err', text: withdrawValidationError });
+      return;
+    }
     setWithdrawBusy(true);
     try {
-      await submitWithdrawal({
+      const result = await submitWithdrawal({
         amount: Number(withdrawAmount),
         withdrawalMethod: payoutMethod,
         accountName,
@@ -353,7 +383,7 @@ export function Dashboard({
       setWithdrawAmount('');
       setWithdrawMsg({
         type: 'ok',
-        text: 'Withdrawal submitted and reserved from your wallet balance pending review.',
+        text: `Withdrawal submitted for ${formatPhp(result.amount)} net payout. ${formatPhp(result.totalDeducted)} (${formatPhp(result.amount)} + ${formatPhp(result.feeAmount)} 5% fee) has been reserved from your wallet balance pending review.`,
       });
       await loadPortfolio(false);
     } catch (err) {
@@ -997,7 +1027,7 @@ export function Dashboard({
                   Withdraw Funds
                 </h2>
                 <p className="text-sm text-[#524c41] mt-1">
-                  Requested withdrawals are reserved immediately from your balance. Rejected requests refund automatically.
+                  A {Math.round(WITHDRAWAL_FEE_RATE * 100)}% processing fee is added on top of your requested payout. Rejected requests refund the full total deducted automatically.
                 </p>
               </div>
 
@@ -1100,20 +1130,65 @@ export function Dashboard({
                         htmlFor="wd-amount"
                         className="block text-xs font-medium text-[#524c41] mb-1.5"
                       >
-                        Amount (PHP)
+                        Withdrawal Amount (PHP)
                       </label>
                       <input
                         id="wd-amount"
                         type="number"
-                        min={100}
+                        min={WITHDRAWAL_MIN_AMOUNT}
                         step="0.01"
                         required
-                        placeholder="100.00"
+                        placeholder="150.00"
                         value={withdrawAmount}
-                        onChange={(e) => setWithdrawAmount(e.target.value)}
-                        className="w-full px-4 py-2.5 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg text-sm font-mono tabular-nums text-[#1a1814] focus:bg-white focus:border-[#c29523]"
+                        onChange={(e) => {
+                          setWithdrawAmount(e.target.value);
+                          if (withdrawMsg) setWithdrawMsg(null);
+                        }}
+                        className={`w-full px-4 py-2.5 bg-[#fcfbf7] border rounded-lg text-sm font-mono tabular-nums text-[#1a1814] focus:bg-white ${
+                          withdrawValidationError
+                            ? 'border-[#dc2626] focus:border-[#dc2626]'
+                            : 'border-[#e7e0d0] focus:border-[#c29523]'
+                        }`}
                       />
+                      <p className="text-xs text-[#787061] mt-1.5">
+                        Minimum withdrawal: ₱150.00 (requires at least ₱157.50 balance with 5% fee).
+                      </p>
                     </div>
+
+                    {withdrawBreakdown.amount > 0 && (
+                      <div className="bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg px-4 py-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between text-[#524c41]">
+                          <span>Withdrawal Amount (You Receive)</span>
+                          <span className="font-mono tabular-nums font-medium text-[#1a1814]">
+                            {formatPhp(withdrawBreakdown.amount)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[#524c41]">
+                          <span>5% Processing Fee</span>
+                          <span className="font-mono tabular-nums font-medium text-[#1a1814]">
+                            {formatPhp(withdrawBreakdown.feeAmount)}
+                          </span>
+                        </div>
+                        <div className="pt-2 border-t border-[#e7e0d0] flex items-center justify-between font-semibold">
+                          <span className="text-[#1a1814]">Total Deducted from Wallet</span>
+                          <span
+                            className={`font-mono tabular-nums ${
+                              profile.balance < withdrawBreakdown.totalDeducted
+                                ? 'text-[#991b1b]'
+                                : 'text-[#8c670d]'
+                            }`}
+                          >
+                            {formatPhp(withdrawBreakdown.totalDeducted)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {withdrawValidationError && (
+                      <div className="p-3 rounded-lg border bg-[#fef2f2] border-[#fecaca] text-xs text-[#991b1b]">
+                        {withdrawValidationError}
+                      </div>
+                    )}
 
                     <div className="text-xs text-[#524c41] bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg px-4 py-3">
                       Payout destination:{' '}
@@ -1137,8 +1212,8 @@ export function Dashboard({
 
                     <button
                       type="submit"
-                      disabled={withdrawBusy}
-                      className="w-full py-3 px-5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-60"
+                      disabled={!canSubmitWithdraw}
+                      className="w-full py-3 px-5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {withdrawBusy ? 'Submitting...' : 'Submit Withdrawal Request'}
                     </button>
@@ -1164,7 +1239,9 @@ export function Dashboard({
                         <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
                           <th className="text-left px-6 py-3">Date</th>
                           <th className="text-left px-4 py-3">Method & Account</th>
-                          <th className="text-right px-4 py-3">Amount</th>
+                          <th className="text-right px-4 py-3">Requested Payout</th>
+                          <th className="text-right px-4 py-3">5% Fee</th>
+                          <th className="text-right px-4 py-3">Total Deducted</th>
                           <th className="text-right px-6 py-3">Status</th>
                         </tr>
                       </thead>
@@ -1178,8 +1255,14 @@ export function Dashboard({
                               {wd.withdrawalMethod} · {wd.accountName} ·{' '}
                               <span className="font-mono text-[#524c41]">{wd.accountNumber}</span>
                             </td>
-                            <td className="px-4 py-3 text-right font-mono tabular-nums font-medium text-[#1a1814]">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-medium text-[#1a1814] whitespace-nowrap">
                               {formatPhp(wd.amount)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-xs text-[#524c41] whitespace-nowrap">
+                              {formatPhp(wd.feeAmount)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#8c670d] whitespace-nowrap">
+                              {formatPhp(wd.totalDeducted)}
                             </td>
                             <td
                               className={`px-6 py-3 text-right text-xs font-medium capitalize ${
