@@ -14,6 +14,7 @@ import {
   QrCode,
   RefreshCw,
   Ticket,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -64,6 +65,7 @@ type NavTab =
   | 'deposit'
   | 'withdraw'
   | 'team'
+  | 'milestones'
   | 'coupons'
   | 'roulette';
 
@@ -234,7 +236,7 @@ export function Dashboard({
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'team' && profile.referralCode) {
+    if ((activeTab === 'team' || activeTab === 'milestones') && profile.referralCode) {
       void loadTeamOverview();
     }
   }, [activeTab, profile.referralCode, loadTeamOverview]);
@@ -296,6 +298,7 @@ export function Dashboard({
     { id: 'deposit', label: 'Deposit', icon: ArrowDownToLine },
     { id: 'withdraw', label: 'Withdraw', icon: ArrowUpFromLine },
     { id: 'team', label: 'Team & MLM', icon: Users },
+    { id: 'milestones', label: 'Milestones', icon: Trophy },
     { id: 'coupons', label: 'Coupons', icon: Ticket },
     { id: 'roulette', label: 'Roulette', icon: Dices },
   ];
@@ -1346,10 +1349,10 @@ export function Dashboard({
                   {REFERRAL_BONUS_RATES.map((tier) => {
                     const count =
                       tier.level === 1
-                        ? teamVolume.l1Count
+                        ? networkSummary.l1Count
                         : tier.level === 2
-                        ? teamVolume.l2Count
-                        : teamVolume.l3Count;
+                        ? networkSummary.l2Count
+                        : networkSummary.l3Count;
                     return (
                       <div
                         key={tier.level}
@@ -1367,142 +1370,6 @@ export function Dashboard({
                           <p className="font-mono text-sm font-semibold text-[#8c670d] tabular-nums">
                             {count}
                           </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Downline Investment Milestones (7 Tiers) */}
-              <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                  <div>
-                    <div className="inline-flex items-center gap-2 text-xs font-medium text-[#8c670d] mb-1">
-                      <Award className="w-4 h-4" />
-                      <span>Team Volume Rewards</span>
-                    </div>
-                    <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
-                      Downline Investment Milestones
-                    </h3>
-                    <p className="text-xs text-[#524c41] mt-1">
-                      Counts purchased plans from active paying members across Levels 1–3 only. Unfunded signups contribute ₱0.00.
-                    </p>
-                  </div>
-                  <div className="text-left sm:text-right shrink-0">
-                    <p className="text-[11px] text-[#787061]">
-                      Total Downline Plans ({teamVolume.payingDownlines} paying / {teamVolume.totalDownlines} total)
-                    </p>
-                    <p className="font-mono text-2xl font-semibold text-[#1a1814] tabular-nums">
-                      {formatPhp(teamVolume.totalVolume)}
-                    </p>
-                  </div>
-                </div>
-
-                {milestoneMsg && (
-                  <div
-                    className={`p-3 rounded-lg border text-xs ${
-                      milestoneMsg.type === 'ok'
-                        ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-                        : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-                    }`}
-                  >
-                    {milestoneMsg.text}
-                  </div>
-                )}
-
-                <div className="divide-y divide-[#e7e0d0] border border-[#e7e0d0] rounded-xl overflow-hidden">
-                  {MILESTONE_TIERS.map((tier) => {
-                    const claimedRecord = milestoneClaims.find(
-                      (c) => Number(c.milestoneThreshold) === tier.threshold
-                    );
-                    const isClaimed = Boolean(claimedRecord);
-                    const isUnlocked = teamVolume.totalVolume >= tier.threshold;
-                    const progressPct = Math.min(
-                      100,
-                      Math.round((teamVolume.totalVolume / tier.threshold) * 100)
-                    );
-                    const isBusy = claimingThreshold === tier.threshold;
-
-                    return (
-                      <div
-                        key={tier.threshold}
-                        className="p-4 sm:px-5 bg-white hover:bg-[#faf8f3] flex flex-col sm:flex-row sm:items-center gap-4"
-                      >
-                        <div className="flex-1 min-w-0 space-y-2">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <p className="text-sm font-medium text-[#1a1814]">
-                              <span className="font-mono font-semibold tabular-nums">
-                                {formatPhp(tier.threshold)}
-                              </span>{' '}
-                              <span className="text-[#787061]">team plans</span>
-                            </p>
-                            <p className="text-xs font-mono font-semibold text-[#8c670d] tabular-nums">
-                              Reward: +{formatPhp(tier.reward)}
-                            </p>
-                          </div>
-                          <div className="w-full h-2 bg-[#f5efe0] rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-300 ${
-                                isClaimed
-                                  ? 'bg-[#166534]'
-                                  : isUnlocked
-                                  ? 'bg-[#8c670d]'
-                                  : 'bg-[#c29523]/70'
-                              }`}
-                              style={{ width: `${progressPct}%` }}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-[#787061] font-mono tabular-nums">
-                            <span>
-                              {formatPhp(Math.min(teamVolume.totalVolume, tier.threshold))} / {formatPhp(tier.threshold)}
-                            </span>
-                            <span>{progressPct}%</span>
-                          </div>
-                        </div>
-
-                        <div className="sm:w-32 shrink-0 flex sm:justify-end">
-                          {isClaimed ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#166534]">
-                              <Check className="w-3.5 h-3.5" />
-                              Claimed
-                            </span>
-                          ) : isUnlocked ? (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={async () => {
-                                setMilestoneMsg(null);
-                                setClaimingThreshold(tier.threshold);
-                                try {
-                                  const res = await claimMilestoneReward(tier.threshold);
-                                  setMilestoneMsg({
-                                    type: 'ok',
-                                    text: `Milestone reward claimed! ${formatPhp(res.rewardAmount)} credited to your wallet balance.`,
-                                  });
-                                  await Promise.all([loadTeamOverview(), loadPortfolio(false)]);
-                                } catch (err) {
-                                  setMilestoneMsg({
-                                    type: 'err',
-                                    text:
-                                      err instanceof Error
-                                        ? err.message
-                                        : 'Unable to claim milestone reward.',
-                                  });
-                                } finally {
-                                  setClaimingThreshold(null);
-                                }
-                              }}
-                              className="w-full sm:w-auto px-4 py-2 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
-                            >
-                              {isBusy ? 'Claiming...' : 'Claim'}
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#787061]">
-                              <Lock className="w-3.5 h-3.5" />
-                              Locked
-                            </span>
-                          )}
                         </div>
                       </div>
                     );
@@ -1717,6 +1584,191 @@ export function Dashboard({
                     })}
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* MILESTONES TAB */}
+          {activeTab === 'milestones' && (
+            <div className="space-y-6">
+              <div>
+                <div className="inline-flex items-center gap-2 text-xs font-medium text-[#8c670d] mb-1">
+                  <Award className="w-4 h-4" />
+                  <span>Team Volume Rewards</span>
+                </div>
+                <h2 className="font-display text-3xl font-semibold text-[#1a1814]">
+                  Downline Investment Milestones
+                </h2>
+                <p className="text-sm text-[#524c41] mt-1">
+                  Counts purchased plans from active paying members across Levels 1–2 only. Unfunded signups contribute ₱0.00.
+                </p>
+              </div>
+
+              {teamError && (
+                <div className="p-3.5 bg-[#fef2f2] border border-[#fecaca] rounded-xl text-xs text-[#991b1b]">
+                  {teamError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                  <p className="text-xs text-[#787061] mb-1">
+                    Total Downline Plans ({teamVolume.payingDownlines} paying / {teamVolume.totalDownlines} total)
+                  </p>
+                  <p className="font-mono text-2xl font-semibold text-[#1a1814] tabular-nums">
+                    {formatPhp(teamVolume.totalVolume)}
+                  </p>
+                  <p className="text-[11px] text-[#787061] mt-1">Levels 1 &amp; 2 active plans only</p>
+                </div>
+                <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                  <p className="text-xs text-[#787061] mb-1">Eligible Members (L1 + L2)</p>
+                  <p className="font-mono text-2xl font-semibold text-[#1a1814] tabular-nums">
+                    {teamVolume.l1Count + teamVolume.l2Count}
+                  </p>
+                  <p className="text-[11px] text-[#787061] mt-1 font-mono tabular-nums">
+                    L1: {teamVolume.l1Count} · L2: {teamVolume.l2Count}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                  <p className="text-xs text-[#787061] mb-1">Milestone Rewards Claimed</p>
+                  <p className="font-mono text-2xl font-semibold text-[#8c670d] tabular-nums">
+                    {formatPhp(milestoneClaims.reduce((sum, c) => sum + c.rewardAmount, 0))}
+                  </p>
+                  <p className="text-[11px] text-[#787061] mt-1 font-mono tabular-nums">
+                    {milestoneClaims.length} / {MILESTONE_TIERS.length} tiers claimed
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                      Reward Tiers
+                    </h3>
+                    <p className="text-xs text-[#524c41] mt-1">
+                      Each milestone reward can be claimed once per account when your paying Level 1–2 downline volume meets the threshold.
+                    </p>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0">
+                    <p className="text-[11px] text-[#787061]">
+                      Total Downline Plans ({teamVolume.payingDownlines} paying / {teamVolume.totalDownlines} total)
+                    </p>
+                    <p className="font-mono text-2xl font-semibold text-[#1a1814] tabular-nums">
+                      {formatPhp(teamVolume.totalVolume)}
+                    </p>
+                  </div>
+                </div>
+
+                {milestoneMsg && (
+                  <div
+                    className={`p-3 rounded-lg border text-xs ${
+                      milestoneMsg.type === 'ok'
+                        ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                        : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                    }`}
+                  >
+                    {milestoneMsg.text}
+                  </div>
+                )}
+
+                <div className="divide-y divide-[#e7e0d0] border border-[#e7e0d0] rounded-xl overflow-hidden">
+                  {MILESTONE_TIERS.map((tier) => {
+                    const claimedRecord = milestoneClaims.find(
+                      (c) => Number(c.milestoneThreshold) === tier.threshold
+                    );
+                    const isClaimed = Boolean(claimedRecord);
+                    const isUnlocked = teamVolume.totalVolume >= tier.threshold;
+                    const progressPct = Math.min(
+                      100,
+                      Math.round((teamVolume.totalVolume / tier.threshold) * 100)
+                    );
+                    const isBusy = claimingThreshold === tier.threshold;
+
+                    return (
+                      <div
+                        key={tier.threshold}
+                        className="p-4 sm:px-5 bg-white hover:bg-[#faf8f3] flex flex-col sm:flex-row sm:items-center gap-4"
+                      >
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p className="text-sm font-medium text-[#1a1814]">
+                              <span className="font-mono font-semibold tabular-nums">
+                                {formatPhp(tier.threshold)}
+                              </span>{' '}
+                              <span className="text-[#787061]">L1–L2 team plans</span>
+                            </p>
+                            <p className="text-xs font-mono font-semibold text-[#8c670d] tabular-nums">
+                              Reward: +{formatPhp(tier.reward)}
+                            </p>
+                          </div>
+                          <div className="w-full h-2 bg-[#f5efe0] rounded-full overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                isClaimed
+                                  ? 'bg-[#166534]'
+                                  : isUnlocked
+                                  ? 'bg-[#8c670d]'
+                                  : 'bg-[#c29523]/70'
+                              }`}
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-[#787061] font-mono tabular-nums">
+                            <span>
+                              {formatPhp(Math.min(teamVolume.totalVolume, tier.threshold))} / {formatPhp(tier.threshold)}
+                            </span>
+                            <span>{progressPct}%</span>
+                          </div>
+                        </div>
+
+                        <div className="sm:w-32 shrink-0 flex sm:justify-end">
+                          {isClaimed ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#166534]">
+                              <Check className="w-3.5 h-3.5" />
+                              Claimed
+                            </span>
+                          ) : isUnlocked ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setMilestoneMsg(null);
+                                setClaimingThreshold(tier.threshold);
+                                try {
+                                  const res = await claimMilestoneReward(tier.threshold);
+                                  setMilestoneMsg({
+                                    type: 'ok',
+                                    text: `Milestone reward claimed! ${formatPhp(res.rewardAmount)} credited to your wallet balance.`,
+                                  });
+                                  await Promise.all([loadTeamOverview(), loadPortfolio(false)]);
+                                } catch (err) {
+                                  setMilestoneMsg({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Unable to claim milestone reward.',
+                                  });
+                                } finally {
+                                  setClaimingThreshold(null);
+                                }
+                              }}
+                              className="w-full sm:w-auto px-4 py-2 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                            >
+                              {isBusy ? 'Claiming...' : 'Claim'}
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#787061]">
+                              <Lock className="w-3.5 h-3.5" />
+                              Locked
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

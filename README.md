@@ -31,16 +31,18 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
   - Level 2 (Inviter of Level 1): **2%** of plan cost
   - Level 3 (Inviter of Level 2): **1%** of plan cost
   - Subsequent plan purchases by the same user award **no** referral bonuses.
-- **Downline Investment Milestones (Team Volume from paying Levels 1–3 members only)**:
+- **Downline Investment Milestones (Dedicated `Milestones` Tab — Levels 1 & 2 Only)**:
+  - Placed in its own top-level navigation item (**Milestones**) directly below **Team & MLM** (moved out of Team & MLM so Team & MLM stays focused on the 3-level referral network and per-member breakdown).
+  - **Migration (`supabase/migrations/20261229_milestones_l1_l2_only.sql`)**: Updates `public.get_downline_plan_volume` (and therefore `claim_milestone_reward`) so milestone plan volume and paying/total member counts include **Levels 1 and 2 only** (all Level 3 plans are excluded from milestones, while 3-level first-plan referral bonuses L1: 25%, L2: 2%, L3: 1% remain unchanged).
   - `₱3,000` → `₱100` | `₱6,000` → `₱200` | `₱10,000` → `₱500` | `₱15,000` → `₱700` | `₱30,000` → `₱1,000` | `₱50,000` → `₱3,000` | `₱100,000` → `₱6,000`
-  - Unfunded signups contribute `₱0.00`. Each threshold can only be claimed once per user.
+  - Unfunded signups contribute `₱0.00`. Each threshold can only be claimed once per user (`milestone_claims` unique constraint).
 - **Team & Referral Network UI**:
   - Displays a reminder note confirming rewards (`L1: 25% · L2: 2% · L3: 1%`) apply strictly to each downline member's very first plan purchase.
   - Level filter tabs (`All`, `Level 1 · 25%`, `Level 2 · 2%`, `Level 3 · 1%`) with live member counts and reward subtotals per tab.
   - Mobile-friendly per-member rows showing masked phone number, referral code, level badge (`L1 · 25%` / `L2 · 2%` / `L3 · 1%`), plan status badge (`First Plan Paid` vs `No Plan Yet`), first plan amount/name, join date, and exact reward earned highlighted in gold (`+₱...` or `₱0.00`).
 - **API Endpoints**:
-  - `GET /api/referrals` (returns `networkSummary` with L1–L3 counts and bonus subtotals, `downlineMembers` across Levels 1–3 joined with `users`, `investments`, and `referral_bonuses` using masked mobile numbers, legacy `referrals`, live `bonuses` history, `totalBonusEarned`, `teamVolume`, and `milestoneClaims`)
-  - `POST /api/milestones/claim` (server-side volume validation + atomic balance credit)
+  - `GET /api/referrals` (returns `networkSummary` with L1–L3 counts and bonus subtotals, `downlineMembers` across Levels 1–3 joined with `users`, `investments`, and `referral_bonuses` using masked mobile numbers, legacy `referrals`, live `bonuses` history, `totalBonusEarned`, `teamVolume` restricted strictly to **Levels 1 & 2** for milestones, and `milestoneClaims`)
+  - `POST /api/milestones/claim` (server-side **Levels 1 & 2** volume validation + atomic balance credit)
   - `GET /api/admin/overview` (includes read visibility for `referralBonuses` and `milestoneClaims` in `/admin2026`)
 
 ### 5. Withdrawal Rules, 5% Additive Fee & Negative-Balance Safeguards
@@ -63,7 +65,7 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 ## Setup Instructions
 1. Open your Supabase project → **SQL Editor**:
    - Fresh setup: paste and run `supabase/schema.sql`.
-   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql`, `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`, and `supabase/migrations/20261229_admin_delete_user.sql`.
+   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql`, `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`, `supabase/migrations/20261229_admin_delete_user.sql`, and `supabase/migrations/20261229_milestones_l1_l2_only.sql`.
 2. Add the following environment variables in **Settings → Secrets** (never commit literal keys; see `.env.example`):
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`

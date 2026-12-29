@@ -994,8 +994,34 @@ export function createApiApp(): express.Express {
       l3Users.forEach((row) => levelRows.push({ row, level: 3 }));
 
       const allDownlineIds = levelRows.map(({ row }) => String(row.id));
+      const l1AndL2Ids = [...l1Users, ...l2Users].map((u) => String(u.id));
 
-      const [refRes, bonusRes, claimRes, volumeRes, firstPlanMap] = await Promise.all([
+      // Calculate milestone plan volume strictly across Levels 1 & 2 (exclude Level 3)
+      const fetchL1L2VolumeStats = async (ids: string[]) => {
+        if (ids.length === 0) return { totalVolume: 0, payingDownlines: 0 };
+        let sum = 0;
+        const payingSet = new Set<string>();
+        for (const batch of chunk(ids)) {
+          const { data, error } = await sb
+            .from('investments')
+            .select('user_id, cost')
+            .in('user_id', batch);
+          if (error) throw error;
+          (data || []).forEach((inv) => {
+            const cost = Number(inv.cost ?? 0);
+            if (Number.isFinite(cost) && cost > 0) {
+              sum += cost;
+              payingSet.add(String(inv.user_id));
+            }
+          });
+        }
+        return {
+          totalVolume: Math.round(sum * 100) / 100,
+          payingDownlines: payingSet.size,
+        };
+      };
+
+      const [refRes, bonusRes, claimRes, l1L2Stats, firstPlanMap] = await Promise.all([
         sb
           .from('referral_codes')
           .select('code, user_id, referred_by, masked_mobile, created_at')
@@ -1013,7 +1039,7 @@ export function createApiApp(): express.Express {
           .select('*')
           .eq('user_id', userId)
           .order('milestone_threshold', { ascending: true }),
-        sb.rpc('get_downline_plan_volume', { p_user_id: userId }),
+        fetchL1L2VolumeStats(l1AndL2Ids),
         allDownlineIds.length > 0
           ? fetchFirstInvestmentsByUserIds(allDownlineIds)
           : Promise.resolve(new Map<string, { cost: number; planName: string }>()),
@@ -1022,7 +1048,6 @@ export function createApiApp(): express.Express {
       if (refRes.error) throw refRes.error;
       if (bonusRes.error) throw bonusRes.error;
       if (claimRes.error) throw claimRes.error;
-      if (volumeRes.error) throw volumeRes.error;
 
       const bonusRows = bonusRes.data || [];
       const maskedMap = new Map<string, string>();
@@ -1109,14 +1134,14 @@ export function createApiApp(): express.Express {
         totalBonusEarned,
       };
 
-      const volRow = Array.isArray(volumeRes.data) ? volumeRes.data[0] : volumeRes.data;
+      // Strictly Levels 1 & 2 for Downline Investment Milestones
       const teamVolume = {
-        totalVolume: Number(volRow?.total_volume ?? 0),
-        payingDownlines: Number(volRow?.paying_downlines ?? 0),
-        totalDownlines: Number(volRow?.total_downlines ?? downlineMembers.length),
-        l1Count: Number(volRow?.l1_count ?? l1Users.length),
-        l2Count: Number(volRow?.l2_count ?? l2Users.length),
-        l3Count: Number(volRow?.l3_count ?? l3Users.length),
+        totalVolume: l1L2Stats.totalVolume,
+        payingDownlines: l1L2Stats.payingDownlines,
+        totalDownlines: l1Users.length + l2Users.length,
+        l1Count: l1Users.length,
+        l2Count: l2Users.length,
+        l3Count: l3Users.length,
       };
 
       res.json({
@@ -1152,8 +1177,76 @@ export function createApiApp(): express.Express {
       }
 
       const sb = getSupabase();
+      const userId = req.userId!;
+
+      // Server-side defense-in-depth check: verify volume strictly from Levels 1 & 2 (exclude Level 3)
+      const { data: me, error: meErr } = await sb
+        .from('users')
+        .select('referral_code')
+        .eq('id', userId)
+        .single();
+      if (meErr) throw meErr;
+
+      const myRefCode = String(me.referral_code);
+      const chunkIds = <T,>(items: T[], size = 150): T[][] => {
+        const out: T[][] = [];
+        for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+        return out;
+      };
+      const visited = new Set<string>([userId]);
+      const { data: l1Rows, error: l1Err } = await sb
+        .from('users')
+        .select('id, referral_code')
+        .eq('referred_by', myRefCode);
+      if (l1Err) throw l1Err;
+
+      const l1 = (l1Rows || []).filter((u) => {
+        const id = String(u.id);
+        if (visited.has(id)) return false;
+        visited.add(id);
+        return true;
+      });
+      const l1Codes = l1.map((u) => String(u.referral_code)).filter(Boolean);
+      const l2: Record<string, unknown>[] = [];
+      for (const batch of chunkIds(l1Codes)) {
+        const { data: l2Rows, error: l2Err } = await sb
+          .from('users')
+          .select('id, referral_code')
+          .in('referred_by', batch);
+        if (l2Err) throw l2Err;
+        (l2Rows || []).forEach((u) => {
+          const id = String(u.id);
+          if (!visited.has(id)) {
+            visited.add(id);
+            l2.push(u);
+          }
+        });
+      }
+
+      const l1L2Ids = [...l1.map((u) => String(u.id)), ...l2.map((u) => String(u.id))];
+      let l1L2Volume = 0;
+      for (const batch of chunkIds(l1L2Ids)) {
+        const { data: invRows, error: invErr } = await sb
+          .from('investments')
+          .select('cost')
+          .in('user_id', batch);
+        if (invErr) throw invErr;
+        (invRows || []).forEach((inv) => {
+          const cost = Number(inv.cost ?? 0);
+          if (Number.isFinite(cost) && cost > 0) l1L2Volume += cost;
+        });
+      }
+      l1L2Volume = Math.round(l1L2Volume * 100) / 100;
+
+      if (l1L2Volume < threshold) {
+        res.status(400).json({
+          error: 'Your paying Level 1–2 downline plan volume has not reached this milestone yet.',
+        });
+        return;
+      }
+
       const { data, error } = await sb.rpc('claim_milestone_reward', {
-        p_user_id: req.userId!,
+        p_user_id: userId,
         p_threshold: threshold,
       });
 
@@ -1168,7 +1261,7 @@ export function createApiApp(): express.Express {
         }
         if (error.message.includes('MILESTONE_NOT_REACHED')) {
           res.status(400).json({
-            error: 'Your paying downline plan volume has not reached this milestone yet.',
+            error: 'Your paying Level 1–2 downline plan volume has not reached this milestone yet.',
           });
           return;
         }
@@ -1180,7 +1273,7 @@ export function createApiApp(): express.Express {
         ok: true,
         threshold,
         rewardAmount: Number(row?.reward_amount ?? 0),
-        downlineVolume: Number(row?.downline_volume ?? 0),
+        downlineVolume: l1L2Volume,
       });
     } catch (err) {
       handleServerError(res, err, 'Unable to claim milestone reward.');

@@ -195,11 +195,12 @@ AS $$
       COUNT(DISTINCT i.user_id)::INT AS paying_cnt
     FROM dedup d
     JOIN public.investments i ON i.user_id = d.id
+    WHERE d.depth IN (1, 2)
   )
   SELECT
     v.total_vol AS total_volume,
     v.paying_cnt AS paying_downlines,
-    (SELECT COUNT(*)::INT FROM dedup) AS total_downlines,
+    (SELECT COUNT(*)::INT FROM dedup WHERE depth IN (1, 2)) AS total_downlines,
     (SELECT COUNT(*)::INT FROM dedup WHERE depth = 1) AS l1_count,
     (SELECT COUNT(*)::INT FROM dedup WHERE depth = 2) AS l2_count,
     (SELECT COUNT(*)::INT FROM dedup WHERE depth = 3) AS l3_count
