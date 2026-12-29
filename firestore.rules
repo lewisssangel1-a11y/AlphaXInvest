@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'lewisssangel1@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isSafeUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.*'));
+    }
+
+    function isValidPlanSpec(data) {
+      return (data.planName == 'Spark 150' && data.cost == 150 && data.dailyReturn == 25 && data.daysRemaining <= 28) ||
+             (data.planName == 'Vertex 300' && data.cost == 300 && data.dailyReturn == 50 && data.daysRemaining <= 29) ||
+             (data.planName == 'Apex 600' && data.cost == 600 && data.dailyReturn == 100 && data.daysRemaining <= 30) ||
+             (data.planName == 'Zenith 1200' && data.cost == 1200 && data.dailyReturn == 200 && data.daysRemaining <= 31) ||
+             (data.planName == 'Sovereign 2400' && data.cost == 2400 && data.dailyReturn == 400 && data.daysRemaining <= 32) ||
+             (data.planName == 'Obsidian 4800' && data.cost == 4800 && data.dailyReturn == 800 && data.daysRemaining <= 33);
+    }
+
+    // Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['mobileNumber', 'password', 'balance', 'referralCode', 'referredBy', 'withdrawalMethod', 'accountName', 'accountNumber', 'createdAt']) &&
+             data.keys().hasOnly(['mobileNumber', 'password', 'balance', 'referralCode', 'referredBy', 'withdrawalMethod', 'accountName', 'accountNumber', 'createdAt']) &&
+             data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 15 && data.mobileNumber.matches('^[0-9+]+$') &&
+             data.password is string && data.password.size() >= 12 && data.password.size() <= 240 &&
+             data.balance is number && data.balance >= 0 && data.balance <= 100000000 &&
+             data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 && data.referralCode.matches('^[A-Z0-9_-]+$') &&
+             isNullableString(data.referredBy, 24) &&
+             (data.withdrawalMethod == null || data.withdrawalMethod in ['GCash', 'Maya']) &&
+             isNullableString(data.accountName, 120) &&
+             isNullableString(data.accountNumber, 32) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidReferralCode(data) {
+      return data.keys().hasAll(['code', 'userId', 'referredBy', 'maskedMobile', 'createdAt']) &&
+             data.keys().hasOnly(['code', 'userId', 'referredBy', 'maskedMobile', 'createdAt']) &&
+             data.code is string && data.code.size() >= 4 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9_-]+$') &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_-]+$') &&
+             isNullableString(data.referredBy, 24) &&
+             data.maskedMobile is string && data.maskedMobile.size() >= 8 && data.maskedMobile.size() <= 20 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidInvestment(data) {
+      return data.keys().hasAll(['userId', 'planName', 'cost', 'dailyReturn', 'daysRemaining', 'daysCollectedCount', 'lastCollectedAt', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'planName', 'cost', 'dailyReturn', 'daysRemaining', 'daysCollectedCount', 'lastCollectedAt', 'createdAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_-]+$') &&
+             data.planName is string && data.planName.size() <= 32 &&
+             data.cost is number && data.cost > 0 &&
+             data.dailyReturn is number && data.dailyReturn > 0 &&
+             data.daysRemaining is number && data.daysRemaining >= 0 &&
+             data.daysCollectedCount is number && data.daysCollectedCount >= 0 &&
+             isValidPlanSpec(data) &&
+             data.lastCollectedAt is timestamp &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidDeposit(data) {
+      return data.keys().hasAll(['userId', 'amount', 'referenceNumber', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'amount', 'referenceNumber', 'status', 'createdAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_-]+$') &&
+             data.amount is number && data.amount >= 50 && data.amount <= 10000000 &&
+             data.referenceNumber is string && data.referenceNumber.size() >= 4 && data.referenceNumber.size() <= 64 && data.referenceNumber.matches('^[a-zA-Z0-9_-]+$') &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidWithdrawal(data) {
+      return data.keys().hasAll(['userId', 'amount', 'withdrawalMethod', 'accountName', 'accountNumber', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'amount', 'withdrawalMethod', 'accountName', 'accountNumber', 'status', 'createdAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_-]+$') &&
+             data.amount is number && data.amount >= 100 && data.amount <= 10000000 &&
+             data.withdrawalMethod in ['GCash', 'Maya'] &&
+             data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 120 &&
+             data.accountNumber is string && data.accountNumber.size() >= 7 && data.accountNumber.size() <= 32 && data.accountNumber.matches('^[0-9+ -]+$') &&
+             data.status in ['pending', 'approved', 'rejected', 'paid'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['code', 'amount', 'isUsed', 'usedBy', 'usedAt', 'createdAt']) &&
+             data.keys().hasOnly(['code', 'amount', 'isUsed', 'usedBy', 'usedAt', 'createdAt']) &&
+             data.code is string && data.code.size() >= 4 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9_-]+$') &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000 &&
+             data.isUsed is bool &&
+             isNullableString(data.usedBy, 128) &&
+             (data.usedAt == null || data.usedAt is timestamp) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['activeDepositQrUrl', 'communityChatLink', 'communityQrUrl']) &&
+             data.keys().hasOnly(['activeDepositQrUrl', 'communityChatLink', 'communityQrUrl']) &&
+             isSafeUrl(data.activeDepositQrUrl, 1000) &&
+             isSafeUrl(data.communityChatLink, 500) &&
+             isSafeUrl(data.communityQrUrl, 1000);
+    }
+
+    function isValidRouletteLog(data) {
+      return data.keys().hasAll(['userId', 'mobileNumber', 'betAmount', 'outcome', 'multiplier', 'payout', 'playerProfit', 'houseProfit', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'mobileNumber', 'betAmount', 'outcome', 'multiplier', 'payout', 'playerProfit', 'houseProfit', 'createdAt']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_-]+$') &&
+             data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 15 && data.mobileNumber.matches('^[0-9+]+$') &&
+             data.betAmount is number && data.betAmount >= 10 && data.betAmount <= 50000 &&
+             data.outcome is string && data.outcome.size() >= 1 && data.outcome.size() <= 40 &&
+             data.multiplier is number && data.multiplier >= 0 && data.multiplier <= 10 &&
+             data.payout is number && data.payout >= 0 &&
+             data.playerProfit is number &&
+             data.houseProfit is number &&
+             (data.payout - data.betAmount * data.multiplier) <= 0.05 &&
+             (data.betAmount * data.multiplier - data.payout) <= 0.05 &&
+             (data.playerProfit - (data.payout - data.betAmount)) <= 0.05 &&
+             (data.houseProfit - (data.betAmount - data.payout)) <= 0.05 &&
+             data.createdAt is timestamp;
+    }
+
+    // Users collection (supports direct mobileNumber + password auth via server-side sessions)
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 1);
+      allow create: if isValidId(userId) && isValidUser(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().withdrawalMethod == null &&
+        incoming().accountName == null &&
+        incoming().accountNumber == null &&
+        (
+          (incoming().referredBy == null && incoming().balance == 0) ||
+          (incoming().referredBy is string && incoming().referredBy.size() >= 4 && incoming().balance == 30 && exists(/databases/$(database)/documents/referral_codes/$(incoming().referredBy)))
+        );
+      allow update: if isValidId(userId) && isValidUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().mobileNumber == existing().mobileNumber &&
+        incoming().password == existing().password &&
+        incoming().referralCode == existing().referralCode &&
+        incoming().referredBy == existing().referredBy &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['balance'])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['withdrawalMethod', 'accountName', 'accountNumber']) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['balance']) &&
+            incoming().balance <= existing().balance + 100000 &&
+            incoming().balance >= 0)
+        );
+      allow delete: if false;
+    }
+
+    // Minimal non-PII referral code lookup & team tree docs
+    match /referral_codes/{code} {
+      allow get: if isValidId(code);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 100);
+      allow create: if isValidId(code) && isValidReferralCode(incoming()) &&
+        incoming().code == code &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update, delete: if false;
+    }
+
+    // Fixed-tier investments
+    match /investments/{investmentId} {
+      allow get: if isValidId(investmentId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow create: if isValidId(investmentId) && isValidInvestment(incoming()) &&
+        incoming().daysCollectedCount == 0 &&
+        incoming().lastCollectedAt == request.time &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update: if isValidId(investmentId) && isValidInvestment(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().planName == existing().planName &&
+        incoming().cost == existing().cost &&
+        incoming().dailyReturn == existing().dailyReturn &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().daysRemaining < existing().daysRemaining &&
+        incoming().daysCollectedCount > existing().daysCollectedCount &&
+        incoming().daysRemaining + incoming().daysCollectedCount == existing().daysRemaining + existing().daysCollectedCount &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['daysRemaining', 'daysCollectedCount', 'lastCollectedAt']);
+      allow delete: if false;
+    }
+
+    // Deposits by reference number
+    match /deposits/{depositId} {
+      allow get: if isValidId(depositId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow create: if isValidId(depositId) && isValidDeposit(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update: if isValidId(depositId) && isAdmin() && isValidDeposit(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().userId == existing().userId &&
+        incoming().amount == existing().amount &&
+        incoming().referenceNumber == existing().referenceNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // Withdrawals lifecycle
+    match /withdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow create: if isValidId(withdrawalId) && isValidWithdrawal(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update: if isValidId(withdrawalId) && isAdmin() && isValidWithdrawal(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().amount == existing().amount &&
+        incoming().withdrawalMethod == existing().withdrawalMethod &&
+        incoming().accountName == existing().accountName &&
+        incoming().accountNumber == existing().accountNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+        (
+          (existing().status == 'pending' && incoming().status in ['approved', 'rejected']) ||
+          (existing().status == 'approved' && incoming().status == 'paid')
+        );
+      allow delete: if false;
+    }
+
+    // Single-use coupons
+    match /coupons/{code} {
+      allow get: if isValidId(code);
+      allow list: if isAdmin();
+      allow create: if isValidId(code) && isAdmin() && isValidCoupon(incoming()) &&
+        incoming().code == code &&
+        incoming().isUsed == false &&
+        incoming().usedBy == null &&
+        incoming().usedAt == null &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(code) && isValidCoupon(incoming()) &&
+        existing().isUsed == false &&
+        incoming().isUsed == true &&
+        incoming().usedBy is string &&
+        incoming().usedBy.size() >= 1 &&
+        incoming().usedAt == request.time &&
+        incoming().code == existing().code &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isUsed', 'usedBy', 'usedAt']) &&
+        exists(/databases/$(database)/documents/users/$(incoming().usedBy));
+      allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // Global settings (QR URLs and community link)
+    match /settings/{configId} {
+      allow get: if isValidId(configId) && configId == 'appConfig';
+      allow list: if false;
+      allow create, update: if isValidId(configId) && configId == 'appConfig' && isAdmin() && isValidAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    // Roulette logs (append-only audit trail)
+    match /roulette_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 40);
+      allow create: if isValidId(logId) && isValidRouletteLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update, delete: if false;
+    }
+
+    // Admin membership documents
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+  }
+}

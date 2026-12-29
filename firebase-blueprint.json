@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Investor profile and Philippine Peso wallet record stored by UID.",
+      "type": "object",
+      "properties": {
+        "mobileNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9+]+$",
+          "description": "Normalized Philippine mobile number."
+        },
+        "password": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 240,
+          "description": "Salted scrypt or PBKDF2-SHA256 password hash."
+        },
+        "balance": {
+          "type": "number",
+          "description": "Current Philippine Peso wallet balance."
+        },
+        "referralCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_-]+$",
+          "description": "Unique uppercase referral code assigned to the user."
+        },
+        "referredBy": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Nullable uppercase referral code of the sponsor."
+        },
+        "withdrawalMethod": {
+          "type": "string",
+          "enum": ["GCash", "Maya"],
+          "description": "Nullable preferred payout method."
+        },
+        "accountName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nullable payout recipient account name."
+        },
+        "accountNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Nullable payout recipient account number."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        }
+      },
+      "required": ["mobileNumber", "password", "balance", "referralCode", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Minimal non-PII lookup document mapping uppercase referral code to owner UID and sponsor code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "referredBy": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "maskedMobile": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "userId", "maskedMobile", "createdAt"]
+    },
+    "Investment": {
+      "title": "Investment",
+      "description": "Active or completed fixed-tier investment position.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "planName": {
+          "type": "string",
+          "enum": ["Spark 150", "Vertex 300", "Apex 600", "Zenith 1200", "Sovereign 2400", "Obsidian 4800"]
+        },
+        "cost": {
+          "type": "number"
+        },
+        "dailyReturn": {
+          "type": "number"
+        },
+        "daysRemaining": {
+          "type": "number"
+        },
+        "daysCollectedCount": {
+          "type": "number"
+        },
+        "lastCollectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "planName",
+        "cost",
+        "dailyReturn",
+        "daysRemaining",
+        "daysCollectedCount",
+        "lastCollectedAt",
+        "createdAt"
+      ]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "User deposit request submitted by payment reference number.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "referenceNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "amount", "referenceNumber", "status", "createdAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "User withdrawal request with reserved wallet amount.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "withdrawalMethod": {
+          "type": "string",
+          "enum": ["GCash", "Maya"]
+        },
+        "accountName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 32,
+          "pattern": "^[0-9+ -]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "paid"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "amount",
+        "withdrawalMethod",
+        "accountName",
+        "accountNumber",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Single-use redeemable credit coupon keyed by uppercase code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "isUsed": {
+          "type": "boolean"
+        },
+        "usedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "amount", "isUsed", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global platform QR assets and independent community link.",
+      "type": "object",
+      "properties": {
+        "activeDepositQrUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "communityChatLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "communityQrUrl": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": ["activeDepositQrUrl", "communityChatLink", "communityQrUrl"]
+    },
+    "RouletteLog": {
+      "title": "RouletteLog",
+      "description": "Immutable spin outcome and house/player profit record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "mobileNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9+]+$"
+        },
+        "betAmount": {
+          "type": "number"
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "multiplier": {
+          "type": "number"
+        },
+        "payout": {
+          "type": "number"
+        },
+        "playerProfit": {
+          "type": "number"
+        },
+        "houseProfit": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "mobileNumber",
+        "betAmount",
+        "outcome",
+        "multiplier",
+        "payout",
+        "playerProfit",
+        "houseProfit",
+        "createdAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Trusted administrator membership doc keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private investor profile and balance records keyed by UID."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Lookup documents validating signup referral codes without exposing user PII."
+    },
+    "/investments/{investmentId}": {
+      "schema": { "$ref": "#/entities/Investment" },
+      "description": "Fixed-tier investment positions owned by userId."
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Reference-based deposit requests awaiting admin review."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Withdrawal requests with balance reservation and status lifecycle."
+    },
+    "/coupons/{code}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Redeemable credit coupons keyed by uppercase code."
+    },
+    "/settings/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Platform configuration document settings/appConfig."
+    },
+    "/roulette_logs/{logId}": {
+      "schema": { "$ref": "#/entities/RouletteLog" },
+      "description": "Immutable roulette spin history and profit records."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Admin role documents granting console privileges."
+    }
+  }
+}

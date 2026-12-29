@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-ivory: #faf8f3;
+  --color-cream: #fcfbf7;
+  --color-champagne: #f5efe0;
+  --color-hairline: #e7e0d0;
+  --color-hairline-strong: #d5c8ad;
+  --color-charcoal: #1a1814;
+  --color-charcoal-muted: #524c41;
+  --color-charcoal-soft: #787061;
+  --color-gold: #8c670d;
+  --color-gold-hover: #735309;
+  --color-gold-metallic: #c29523;
+  --color-gold-light: #f9f3e3;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #faf8f3;
+    color: #1a1814;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #c29523;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes roulette-glow {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 1; }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

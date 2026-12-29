@@ -1,0 +1,6 @@
+{
+  "name": "AlphaXInvest",
+  "description": "Luxury Philippine Peso (₱) fixed-tier investment platform with Firestore transactions, reference-based deposits, coupon redemption, referral team tools, and roulette.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
