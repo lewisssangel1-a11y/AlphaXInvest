@@ -864,11 +864,93 @@ export function createApiApp(): express.Express {
         .single();
       if (meErr) throw meErr;
 
-      const [refRes, bonusRes, claimRes, volumeRes] = await Promise.all([
+      const myRefCode = String(me.referral_code);
+
+      const chunk = <T,>(items: T[], size = 150): T[][] => {
+        const out: T[][] = [];
+        for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+        return out;
+      };
+
+      const fetchUsersBySponsorCodes = async (codes: string[]) => {
+        const rows: Record<string, unknown>[] = [];
+        for (const batch of chunk(codes)) {
+          const { data, error } = await sb
+            .from('users')
+            .select('id, mobile_number, referral_code, referred_by, created_at')
+            .in('referred_by', batch)
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          if (data) rows.push(...data);
+        }
+        return rows;
+      };
+
+      const fetchFirstInvestmentsByUserIds = async (userIds: string[]) => {
+        const firstMap = new Map<string, { cost: number; planName: string }>();
+        for (const batch of chunk(userIds)) {
+          const { data, error } = await sb
+            .from('investments')
+            .select('user_id, cost, plan_name, created_at')
+            .in('user_id', batch)
+            .order('created_at', { ascending: true });
+          if (error) throw error;
+          (data || []).forEach((inv) => {
+            const uid = String(inv.user_id);
+            if (!firstMap.has(uid)) {
+              firstMap.set(uid, {
+                cost: Number(inv.cost ?? 0),
+                planName: String(inv.plan_name ?? ''),
+              });
+            }
+          });
+        }
+        return firstMap;
+      };
+
+      // Traverse 3-level downline tree strictly server-side with cycle protection
+      const visitedIds = new Set<string>([userId]);
+      const levelRows: { row: Record<string, unknown>; level: 1 | 2 | 3 }[] = [];
+
+      const l1Users = (await fetchUsersBySponsorCodes([myRefCode])).filter((u) => {
+        const id = String(u.id);
+        if (visitedIds.has(id)) return false;
+        visitedIds.add(id);
+        return true;
+      });
+      l1Users.forEach((row) => levelRows.push({ row, level: 1 }));
+
+      const l1Codes = l1Users.map((u) => String(u.referral_code)).filter(Boolean);
+      const l2Users =
+        l1Codes.length > 0
+          ? (await fetchUsersBySponsorCodes(l1Codes)).filter((u) => {
+              const id = String(u.id);
+              if (visitedIds.has(id)) return false;
+              visitedIds.add(id);
+              return true;
+            })
+          : [];
+      l2Users.forEach((row) => levelRows.push({ row, level: 2 }));
+
+      const l2Codes = l2Users.map((u) => String(u.referral_code)).filter(Boolean);
+      const l3Users =
+        l2Codes.length > 0
+          ? (await fetchUsersBySponsorCodes(l2Codes)).filter((u) => {
+              const id = String(u.id);
+              if (visitedIds.has(id)) return false;
+              visitedIds.add(id);
+              return true;
+            })
+          : [];
+      l3Users.forEach((row) => levelRows.push({ row, level: 3 }));
+
+      const allDownlineIds = levelRows.map(({ row }) => String(row.id));
+
+      const [refRes, bonusRes, claimRes, volumeRes, firstPlanMap] = await Promise.all([
         sb
           .from('referral_codes')
           .select('code, user_id, referred_by, masked_mobile, created_at')
-          .eq('referred_by', String(me.referral_code))
+          .eq('referred_by', myRefCode)
           .order('created_at', { ascending: false })
           .limit(100),
         sb
@@ -876,13 +958,16 @@ export function createApiApp(): express.Express {
           .select('*')
           .eq('upline_user_id', userId)
           .order('created_at', { ascending: false })
-          .limit(100),
+          .limit(500),
         sb
           .from('milestone_claims')
           .select('*')
           .eq('user_id', userId)
           .order('milestone_threshold', { ascending: true }),
         sb.rpc('get_downline_plan_volume', { p_user_id: userId }),
+        allDownlineIds.length > 0
+          ? fetchFirstInvestmentsByUserIds(allDownlineIds)
+          : Promise.resolve(new Map<string, { cost: number; planName: string }>()),
       ]);
 
       if (refRes.error) throw refRes.error;
@@ -891,33 +976,98 @@ export function createApiApp(): express.Express {
       if (volumeRes.error) throw volumeRes.error;
 
       const bonusRows = bonusRes.data || [];
-      const downlineIds = Array.from(new Set(bonusRows.map((b) => String(b.downline_user_id))));
       const maskedMap = new Map<string, string>();
-      if (downlineIds.length > 0) {
-        const { data: dlRows } = await sb
-          .from('referral_codes')
-          .select('user_id, masked_mobile')
-          .in('user_id', downlineIds);
-        (dlRows || []).forEach((r) => {
-          maskedMap.set(String(r.user_id), String(r.masked_mobile ?? ''));
-        });
+      levelRows.forEach(({ row }) => {
+        maskedMap.set(String(row.id), maskMobile(String(row.mobile_number ?? '')));
+      });
+
+      const missingMaskIds = Array.from(
+        new Set(
+          bonusRows
+            .map((b) => String(b.downline_user_id))
+            .filter((id) => !maskedMap.has(id))
+        )
+      );
+      if (missingMaskIds.length > 0) {
+        for (const batch of chunk(missingMaskIds)) {
+          const { data: dlRows } = await sb
+            .from('referral_codes')
+            .select('user_id, masked_mobile')
+            .in('user_id', batch);
+          (dlRows || []).forEach((r) => {
+            maskedMap.set(String(r.user_id), String(r.masked_mobile ?? ''));
+          });
+        }
       }
+
+      // Map exact referral bonus earned per downline member from referral_bonuses
+      const rewardByDownline = new Map<string, number>();
+      bonusRows.forEach((b) => {
+        const dlId = String(b.downline_user_id);
+        const amt = Number(b.bonus_amount ?? 0);
+        rewardByDownline.set(dlId, Math.round(((rewardByDownline.get(dlId) ?? 0) + amt) * 100) / 100);
+      });
 
       const bonuses = bonusRows.map((b) =>
         mapReferralBonus(b, maskedMap.get(String(b.downline_user_id)))
       );
-      const totalBonusEarned = Math.round(
-        bonuses.reduce((sum, b) => sum + b.bonusAmount, 0) * 100
-      ) / 100;
+
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const l1BonusEarned = round2(
+        bonuses.filter((b) => b.level === 1).reduce((s, b) => s + b.bonusAmount, 0)
+      );
+      const l2BonusEarned = round2(
+        bonuses.filter((b) => b.level === 2).reduce((s, b) => s + b.bonusAmount, 0)
+      );
+      const l3BonusEarned = round2(
+        bonuses.filter((b) => b.level === 3).reduce((s, b) => s + b.bonusAmount, 0)
+      );
+      const totalBonusEarned = round2(bonuses.reduce((sum, b) => sum + b.bonusAmount, 0));
+
+      const RATE_BY_LEVEL: Record<1 | 2 | 3, number> = { 1: 25, 2: 2, 3: 1 };
+      const downlineMembers = levelRows
+        .map(({ row, level }) => {
+          const id = String(row.id);
+          const firstPlan = firstPlanMap.get(id);
+          return {
+            userId: id,
+            referralCode: String(row.referral_code ?? ''),
+            maskedMobile: maskMobile(String(row.mobile_number ?? '')),
+            level,
+            ratePercentage: RATE_BY_LEVEL[level],
+            status: firstPlan ? ('paid' as const) : ('registered' as const),
+            firstPlanAmount: firstPlan ? firstPlan.cost : null,
+            firstPlanName: firstPlan ? firstPlan.planName : null,
+            rewardEarned: rewardByDownline.get(id) ?? 0,
+            joinedAt: row.created_at ? String(row.created_at) : null,
+          };
+        })
+        .sort((a, b) => {
+          if (a.level !== b.level) return a.level - b.level;
+          const tA = a.joinedAt ? new Date(a.joinedAt).getTime() : 0;
+          const tB = b.joinedAt ? new Date(b.joinedAt).getTime() : 0;
+          return tB - tA;
+        });
+
+      const networkSummary = {
+        totalDownlines: downlineMembers.length,
+        l1Count: l1Users.length,
+        l2Count: l2Users.length,
+        l3Count: l3Users.length,
+        l1BonusEarned,
+        l2BonusEarned,
+        l3BonusEarned,
+        totalBonusEarned,
+      };
 
       const volRow = Array.isArray(volumeRes.data) ? volumeRes.data[0] : volumeRes.data;
       const teamVolume = {
         totalVolume: Number(volRow?.total_volume ?? 0),
         payingDownlines: Number(volRow?.paying_downlines ?? 0),
-        totalDownlines: Number(volRow?.total_downlines ?? 0),
-        l1Count: Number(volRow?.l1_count ?? 0),
-        l2Count: Number(volRow?.l2_count ?? 0),
-        l3Count: Number(volRow?.l3_count ?? 0),
+        totalDownlines: Number(volRow?.total_downlines ?? downlineMembers.length),
+        l1Count: Number(volRow?.l1_count ?? l1Users.length),
+        l2Count: Number(volRow?.l2_count ?? l2Users.length),
+        l3Count: Number(volRow?.l3_count ?? l3Users.length),
       };
 
       res.json({
@@ -928,6 +1078,8 @@ export function createApiApp(): express.Express {
           maskedMobile: String(r.masked_mobile ?? ''),
           createdAt: r.created_at ? String(r.created_at) : null,
         })),
+        downlineMembers,
+        networkSummary,
         bonuses,
         totalBonusEarned,
         teamVolume,

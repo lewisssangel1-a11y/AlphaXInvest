@@ -31,14 +31,15 @@ import {
   AppConfig,
   claimMilestoneReward,
   DepositRecord,
+  DownlineMemberRecord,
   fetchPortfolio,
   fetchUserTeamOverview,
   InvestmentRecord,
   MilestoneClaimRecord,
+  NetworkSummary,
   purchaseInvestment,
   redeemCoupon,
   ReferralBonusRecord,
-  ReferralEntry,
   RouletteLogRecord,
   savePayoutAccount,
   SettlementSummary,
@@ -91,7 +92,18 @@ export function Dashboard({
   const [deposits, setDeposits] = useState<DepositRecord[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
   const [rouletteLogs, setRouletteLogs] = useState<RouletteLogRecord[]>([]);
-  const [referrals, setReferrals] = useState<ReferralEntry[]>([]);
+  const [downlineMembers, setDownlineMembers] = useState<DownlineMemberRecord[]>([]);
+  const [networkSummary, setNetworkSummary] = useState<NetworkSummary>({
+    totalDownlines: 0,
+    l1Count: 0,
+    l2Count: 0,
+    l3Count: 0,
+    l1BonusEarned: 0,
+    l2BonusEarned: 0,
+    l3BonusEarned: 0,
+    totalBonusEarned: 0,
+  });
+  const [downlineFilter, setDownlineFilter] = useState<'all' | 1 | 2 | 3>('all');
   const [referralBonuses, setReferralBonuses] = useState<ReferralBonusRecord[]>([]);
   const [totalBonusEarned, setTotalBonusEarned] = useState(0);
   const [teamVolume, setTeamVolume] = useState<TeamVolumeSummary>({
@@ -191,7 +203,19 @@ export function Dashboard({
   const loadTeamOverview = useCallback(async () => {
     try {
       const overview = await fetchUserTeamOverview();
-      setReferrals(overview.referrals);
+      setDownlineMembers(overview.downlineMembers || []);
+      setNetworkSummary(
+        overview.networkSummary || {
+          totalDownlines: overview.teamVolume.totalDownlines,
+          l1Count: overview.teamVolume.l1Count,
+          l2Count: overview.teamVolume.l2Count,
+          l3Count: overview.teamVolume.l3Count,
+          l1BonusEarned: 0,
+          l2BonusEarned: 0,
+          l3BonusEarned: 0,
+          totalBonusEarned: overview.totalBonusEarned,
+        }
+      );
       setReferralBonuses(overview.bonuses);
       setTotalBonusEarned(overview.totalBonusEarned);
       setTeamVolume(overview.teamVolume);
@@ -228,6 +252,14 @@ export function Dashboard({
         .filter((d) => d.status === 'approved')
         .reduce((sum, d) => sum + d.amount, 0),
     [deposits]
+  );
+
+  const filteredDownlines = useMemo(
+    () =>
+      downlineFilter === 'all'
+        ? downlineMembers
+        : downlineMembers.filter((m) => m.level === downlineFilter),
+    [downlineMembers, downlineFilter]
   );
 
   const referralUrl = `${window.location.origin}/?ref=${profile.referralCode}`;
@@ -1176,6 +1208,9 @@ export function Dashboard({
                 <p className="text-sm text-[#524c41] mt-1">
                   Share your personal referral link. New investors joining through your link start with ₱{REFERRAL_SIGNUP_BONUS}.00 opening credit.
                 </p>
+                <p className="text-xs text-[#8c670d] mt-1.5 font-medium">
+                  Note: Referral rewards (L1: 25% · L2: 2% · L3: 1%) apply strictly to each downline member&apos;s very first plan purchase only.
+                </p>
               </div>
 
               <div className="bg-white border border-[#e7e0d0] rounded-xl p-6">
@@ -1450,42 +1485,153 @@ export function Dashboard({
               <CommunityPanel config={config} />
 
               <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-[#e7e0d0] flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-[#1a1814]">Direct Referrals</h3>
-                  <span className="text-xs text-[#787061] tabular-nums">
-                    {referrals.length} members
-                  </span>
+                <div className="px-6 py-5 border-b border-[#e7e0d0] space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                        3-Level Downline Members
+                      </h3>
+                      <p className="text-xs text-[#524c41] mt-0.5">
+                        Every invited member across Levels 1–3 with their first plan status and exact bonus earned from your referral_bonuses ledger.
+                      </p>
+                    </div>
+                    <div className="text-left sm:text-right shrink-0">
+                      <p className="text-[11px] text-[#787061]">Network Summary</p>
+                      <p className="text-xs font-mono font-semibold text-[#1a1814] tabular-nums">
+                        {networkSummary.totalDownlines} members ·{' '}
+                        <span className="text-[#8c670d]">
+                          +{formatPhp(networkSummary.totalBonusEarned)}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Level Filter Tabs with counts & reward subtotals */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'all' as const,
+                          label: 'All',
+                          count: networkSummary.totalDownlines,
+                          subtotal: networkSummary.totalBonusEarned,
+                        },
+                        {
+                          id: 1 as const,
+                          label: 'Level 1 · 25%',
+                          count: networkSummary.l1Count,
+                          subtotal: networkSummary.l1BonusEarned,
+                        },
+                        {
+                          id: 2 as const,
+                          label: 'Level 2 · 2%',
+                          count: networkSummary.l2Count,
+                          subtotal: networkSummary.l2BonusEarned,
+                        },
+                        {
+                          id: 3 as const,
+                          label: 'Level 3 · 1%',
+                          count: networkSummary.l3Count,
+                          subtotal: networkSummary.l3BonusEarned,
+                        },
+                      ]
+                    ).map((ft) => {
+                      const active = downlineFilter === ft.id;
+                      return (
+                        <button
+                          key={String(ft.id)}
+                          type="button"
+                          onClick={() => setDownlineFilter(ft.id)}
+                          className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors ${
+                            active
+                              ? 'bg-[#f9f3e3] border-[#c29523]'
+                              : 'bg-[#fcfbf7] border-[#e7e0d0] hover:bg-[#f5efe0]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-xs font-semibold whitespace-nowrap ${
+                                active ? 'text-[#8c670d]' : 'text-[#1a1814]'
+                              }`}
+                            >
+                              {ft.label}
+                            </span>
+                            <span className="text-[11px] font-mono text-[#787061] tabular-nums">
+                              {ft.count}
+                            </span>
+                          </div>
+                          <p className="text-xs font-mono font-semibold text-[#8c670d] tabular-nums mt-1">
+                            +{formatPhp(ft.subtotal)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                {referrals.length === 0 ? (
+
+                {filteredDownlines.length === 0 ? (
                   <div className="px-6 py-10 text-center text-sm text-[#787061]">
-                    No direct referrals yet. Share your link above to grow your network.
+                    {downlineMembers.length === 0
+                      ? 'No downline members yet. Share your invite link above to grow your 3-level network.'
+                      : 'No members in this referral level yet.'}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
-                          <th className="text-left px-6 py-3">Member</th>
-                          <th className="text-left px-4 py-3">Code</th>
-                          <th className="text-right px-6 py-3">Joined</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#e7e0d0]">
-                        {referrals.map((r) => (
-                          <tr key={r.code} className="hover:bg-[#faf8f3]">
-                            <td className="px-6 py-3 font-mono text-xs text-[#1a1814]">
-                              {r.maskedMobile}
-                            </td>
-                            <td className="px-4 py-3 font-mono text-xs text-[#8c670d]">
-                              {r.code}
-                            </td>
-                            <td className="px-6 py-3 text-right text-xs text-[#787061] whitespace-nowrap">
-                              {formatShortDate(r.createdAt)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="divide-y divide-[#e7e0d0]">
+                    {filteredDownlines.map((member) => {
+                      const isPaid = member.status === 'paid';
+                      return (
+                        <div
+                          key={member.userId}
+                          className="p-4 sm:px-6 bg-white hover:bg-[#faf8f3] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-semibold text-[#1a1814] tabular-nums">
+                                {member.maskedMobile}
+                              </span>
+                              <span className="px-2 py-0.5 text-[11px] font-mono font-semibold rounded border border-[#d5c8ad] bg-[#f9f3e3] text-[#8c670d] whitespace-nowrap">
+                                L{member.level} · {member.ratePercentage}%
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 text-[11px] font-medium rounded border whitespace-nowrap ${
+                                  isPaid
+                                    ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                    : 'bg-[#fcfbf7] border-[#e7e0d0] text-[#787061]'
+                                }`}
+                              >
+                                {isPaid ? 'First Plan Paid' : 'No Plan Yet'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#787061]">
+                              <span className="font-mono text-[#524c41]">
+                                Code: {member.referralCode}
+                              </span>
+                              {isPaid && member.firstPlanAmount !== null && (
+                                <span className="font-mono text-[#1a1814] tabular-nums">
+                                  First Plan: {formatPhp(member.firstPlanAmount)}
+                                  {member.firstPlanName ? ` (${member.firstPlanName})` : ''}
+                                </span>
+                              )}
+                              <span>Joined {formatShortDate(member.joinedAt)}</span>
+                            </div>
+                          </div>
+
+                          <div className="sm:text-right shrink-0 border-t sm:border-t-0 border-[#e7e0d0] pt-2.5 sm:pt-0 flex sm:block items-center justify-between">
+                            <p className="text-[11px] text-[#787061]">Reward Earned</p>
+                            <p
+                              className={`font-mono text-base font-semibold tabular-nums ${
+                                member.rewardEarned > 0 ? 'text-[#8c670d]' : 'text-[#787061]'
+                              }`}
+                            >
+                              {member.rewardEarned > 0
+                                ? `+${formatPhp(member.rewardEarned)}`
+                                : formatPhp(0)}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

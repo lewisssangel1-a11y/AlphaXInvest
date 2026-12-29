@@ -135,8 +135,34 @@ export interface TeamVolumeSummary {
   l3Count: number;
 }
 
+export interface DownlineMemberRecord {
+  userId: string;
+  referralCode: string;
+  maskedMobile: string;
+  level: 1 | 2 | 3;
+  ratePercentage: number;
+  status: 'paid' | 'registered';
+  firstPlanAmount: number | null;
+  firstPlanName: string | null;
+  rewardEarned: number;
+  joinedAt: string | null;
+}
+
+export interface NetworkSummary {
+  totalDownlines: number;
+  l1Count: number;
+  l2Count: number;
+  l3Count: number;
+  l1BonusEarned: number;
+  l2BonusEarned: number;
+  l3BonusEarned: number;
+  totalBonusEarned: number;
+}
+
 export interface TeamOverviewPayload {
   referrals: ReferralEntry[];
+  downlineMembers: DownlineMemberRecord[];
+  networkSummary: NetworkSummary;
   bonuses: ReferralBonusRecord[];
   totalBonusEarned: number;
   teamVolume: TeamVolumeSummary;

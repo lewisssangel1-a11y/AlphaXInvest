@@ -34,8 +34,12 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 - **Downline Investment Milestones (Team Volume from paying Levels 1–3 members only)**:
   - `₱3,000` → `₱100` | `₱6,000` → `₱200` | `₱10,000` → `₱500` | `₱15,000` → `₱700` | `₱30,000` → `₱1,000` | `₱50,000` → `₱3,000` | `₱100,000` → `₱6,000`
   - Unfunded signups contribute `₱0.00`. Each threshold can only be claimed once per user.
+- **Team & Referral Network UI**:
+  - Displays a reminder note confirming rewards (`L1: 25% · L2: 2% · L3: 1%`) apply strictly to each downline member's very first plan purchase.
+  - Level filter tabs (`All`, `Level 1 · 25%`, `Level 2 · 2%`, `Level 3 · 1%`) with live member counts and reward subtotals per tab.
+  - Mobile-friendly per-member rows showing masked phone number, referral code, level badge (`L1 · 25%` / `L2 · 2%` / `L3 · 1%`), plan status badge (`First Plan Paid` vs `No Plan Yet`), first plan amount/name, join date, and exact reward earned highlighted in gold (`+₱...` or `₱0.00`).
 - **API Endpoints**:
-  - `GET /api/referrals` (returns direct referrals, live `referral_bonuses` history, total earned, live paying downline volume, and claimed milestones)
+  - `GET /api/referrals` (returns `networkSummary` with L1–L3 counts and bonus subtotals, `downlineMembers` across Levels 1–3 joined with `users`, `investments`, and `referral_bonuses` using masked mobile numbers, legacy `referrals`, live `bonuses` history, `totalBonusEarned`, `teamVolume`, and `milestoneClaims`)
   - `POST /api/milestones/claim` (server-side volume validation + atomic balance credit)
   - `GET /api/admin/overview` (includes read visibility for `referralBonuses` and `milestoneClaims` in `/admin2026`)
 
