@@ -9,6 +9,7 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   tone?: 'gold' | 'danger' | 'neutral';
   loading?: boolean;
+  error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'gold',
   loading = false,
+  error = null,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -58,7 +60,17 @@ export function ConfirmDialog({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <p className="text-sm text-[#524c41] leading-relaxed mb-6">{description}</p>
+        <p className="text-sm text-[#524c41] leading-relaxed mb-5 whitespace-pre-line">
+          {description}
+        </p>
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 p-3 rounded-lg border bg-[#fef2f2] border-[#fecaca] text-xs text-[#991b1b] leading-relaxed"
+          >
+            {error}
+          </div>
+        )}
         <div className="flex items-center justify-end gap-3">
           <button
             type="button"

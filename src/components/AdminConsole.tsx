@@ -22,6 +22,7 @@ import {
   adminApproveWithdrawal,
   adminCreateCoupon,
   adminDeleteCoupon,
+  adminDeleteUser,
   adminMarkWithdrawalPaid,
   adminRejectDeposit,
   adminRejectWithdrawal,
@@ -56,8 +57,10 @@ interface PendingAction {
     | 'approve-withdrawal'
     | 'reject-withdrawal'
     | 'paid-withdrawal'
-    | 'delete-coupon';
+    | 'delete-coupon'
+    | 'delete-user';
   id: string;
+  referralCode?: string;
   title: string;
   description: string;
   confirmLabel: string;
@@ -106,7 +109,9 @@ export function AdminConsole() {
 
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [queueMsg, setQueueMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [usersMsg, setUsersMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const depositFileRef = useRef<HTMLInputElement | null>(null);
   const communityFileRef = useRef<HTMLInputElement | null>(null);
@@ -248,7 +253,9 @@ export function AdminConsole() {
   async function handleConfirmQueueAction() {
     if (!pendingAction) return;
     setActionBusy(true);
+    setActionError(null);
     setQueueMsg(null);
+    if (pendingAction.kind === 'delete-user') setUsersMsg(null);
     try {
       switch (pendingAction.kind) {
         case 'approve-deposit':
@@ -278,13 +285,41 @@ export function AdminConsole() {
           await adminDeleteCoupon(pendingAction.id);
           setCouponMsg({ type: 'ok', text: `Coupon ${pendingAction.id} deleted.` });
           break;
+        case 'delete-user': {
+          const result = await adminDeleteUser(pendingAction.id);
+          const deletedCode = pendingAction.referralCode;
+          setUsers((prev) =>
+            prev
+              .filter((u) => u.id !== result.deletedUserId)
+              .map((u) =>
+                deletedCode && u.referredBy === deletedCode
+                  ? { ...u, referredBy: null }
+                  : u
+              )
+          );
+          const downlineNote =
+            result.clearedDownlines > 0
+              ? ` ${result.clearedDownlines} downline account${
+                  result.clearedDownlines === 1 ? '' : 's'
+                } preserved with referrer cleared.`
+              : ' No downline accounts were affected.';
+          setUsersMsg({
+            type: 'ok',
+            text: `Deleted user ${result.deletedMobile || result.deletedUserId}.${downlineNote}`,
+          });
+          break;
+        }
       }
       setPendingAction(null);
+      setActionError(null);
       await loadOverview();
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Operation failed.';
+      setActionError(text);
       if (pendingAction.kind === 'delete-coupon') {
         setCouponMsg({ type: 'err', text });
+      } else if (pendingAction.kind === 'delete-user') {
+        setUsersMsg({ type: 'err', text });
       } else {
         setQueueMsg({ type: 'err', text });
       }
@@ -1316,48 +1351,95 @@ export function AdminConsole() {
 
         {/* INVESTORS DIRECTORY */}
         {tab === 'users' && (
-          <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
-                    <th className="text-left px-6 py-3">Mobile Number</th>
-                    <th className="text-left px-4 py-3">Referral Code</th>
-                    <th className="text-left px-4 py-3">Referred By</th>
-                    <th className="text-right px-4 py-3">Balance</th>
-                    <th className="text-right px-6 py-3">Joined</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e7e0d0]">
-                  {users.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#787061]">
-                        No investor accounts found.
-                      </td>
+          <div className="space-y-4">
+            {usersMsg && (
+              <div
+                className={`p-3.5 rounded-lg border text-sm ${
+                  usersMsg.type === 'ok'
+                    ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                    : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                }`}
+              >
+                {usersMsg.text}
+              </div>
+            )}
+
+            <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-[#e7e0d0] flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[#1a1814]">Registered Users</h3>
+                <span className="text-xs text-[#787061] tabular-nums">
+                  {users.length} account{users.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
+                      <th className="text-left px-6 py-3">Mobile Number</th>
+                      <th className="text-left px-4 py-3">User ID</th>
+                      <th className="text-left px-4 py-3">Referral Code</th>
+                      <th className="text-left px-4 py-3">Referred By</th>
+                      <th className="text-right px-4 py-3">Balance</th>
+                      <th className="text-right px-4 py-3">Joined</th>
+                      <th className="text-right px-6 py-3">Actions</th>
                     </tr>
-                  ) : (
-                    users.map((u) => (
-                      <tr key={u.id} className="hover:bg-[#faf8f3]">
-                        <td className="px-6 py-3 font-mono text-xs font-medium text-[#1a1814]">
-                          {u.mobileNumber}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#8c670d]">
-                          {u.referralCode}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
-                          {u.referredBy || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
-                          {formatPhp(u.balance)}
-                        </td>
-                        <td className="px-6 py-3 text-right text-xs text-[#787061] whitespace-nowrap">
-                          {formatShortDate(u.createdAt)}
+                  </thead>
+                  <tbody className="divide-y divide-[#e7e0d0]">
+                    {users.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No investor accounts found.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      users.map((u) => (
+                        <tr key={u.id} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 font-mono text-xs font-medium text-[#1a1814] whitespace-nowrap">
+                            {u.mobileNumber}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#787061] whitespace-nowrap">
+                            {u.id}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#8c670d] whitespace-nowrap">
+                            {u.referralCode}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#524c41] whitespace-nowrap">
+                            {u.referredBy || '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814] whitespace-nowrap">
+                            {formatPhp(u.balance)}
+                          </td>
+                          <td className="px-4 py-3 text-right text-xs text-[#787061] whitespace-nowrap">
+                            {formatShortDate(u.createdAt)}
+                          </td>
+                          <td className="px-6 py-3 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActionError(null);
+                                setPendingAction({
+                                  kind: 'delete-user',
+                                  id: u.id,
+                                  referralCode: u.referralCode,
+                                  title: 'Delete Registered User',
+                                  description: `Mobile: ${u.mobileNumber}\nUser ID: ${u.id}\n\nThis will permanently remove this account along with their plans, deposits, withdrawals, roulette logs, referral bonuses, and milestone claims.\n\nAny downline members they invited will remain intact with their referrer cleared.`,
+                                  confirmLabel: 'Confirm Delete',
+                                  tone: 'danger',
+                                });
+                              }}
+                              aria-label={`Delete user ${u.mobileNumber}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#fcfbf7] border border-[#e7caca] hover:bg-[#fef2f2] hover:border-[#dc2626] text-[#991b1b] text-xs font-medium rounded-md transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -1370,8 +1452,12 @@ export function AdminConsole() {
         confirmLabel={pendingAction?.confirmLabel || 'Confirm'}
         tone={pendingAction?.tone || 'gold'}
         loading={actionBusy}
+        error={actionError}
         onConfirm={handleConfirmQueueAction}
-        onCancel={() => setPendingAction(null)}
+        onCancel={() => {
+          setPendingAction(null);
+          setActionError(null);
+        }}
       />
     </div>
   );

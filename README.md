@@ -54,10 +54,16 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 - **Atomic Conditional Debit & Double-Spend Protection**: `submit_withdrawal` deducts `total_deducted` using a single atomic conditional update (`UPDATE public.users SET balance = ROUND(balance - v_total, 2) WHERE id = p_user_id AND balance >= v_total`). Zero updated rows immediately abort with `INSUFFICIENT_BALANCE` without creating a withdrawal record, backed by PostgreSQL `CHECK (balance >= 0)`.
 - **Full Refund on Rejection (`/admin2026`)**: Rejecting a pending withdrawal calls `admin_reject_withdrawal`, which atomically refunds the full `total_deducted` (`amount + fee_amount`) back to `public.users.balance`.
 
+### 6. Admin User Deletion (`/admin2026`)
+- **Migration (`supabase/migrations/20261229_admin_delete_user.sql`)**: Verifies/normalizes foreign keys (`ON DELETE CASCADE` on user-owned records in `referral_codes`, `investments`, `deposits`, `withdrawals`, `roulette_logs`, `referral_bonuses`, and `milestone_claims`; `ON DELETE SET NULL` on `coupons.used_by`) and adds the atomic `public.admin_delete_user(p_user_id TEXT)` RPC (`service_role` only).
+- **Endpoint (`DELETE /api/admin/users/:id`)**: Secured by the isolated admin session cookie (`requireAdminSession`) + CSRF verification and powered by `SUPABASE_SECRET_KEY`. Validates the user ID, confirms the target exists, blocks deleting administrator accounts/sessions, and surfaces real Postgres errors instead of swallowing them.
+- **Downline Preservation & Auth Scope**: Before deleting the account, `admin_delete_user` sets `referred_by = NULL` on all downline accounts in `public.users` and `public.referral_codes` so innocent downline members remain intact. AlphaXInvest authenticates investors directly against `public.users` (not Supabase `auth.users`), so no separate Auth API deletion is required.
+- **UI**: The Users tab in `/admin2026` includes a confirmation-gated **Delete** action per row showing mobile number, user ID, permanent removal warning, inline server error display inside the modal on failure, immediate row removal, and refreshed summary counts on success.
+
 ## Setup Instructions
 1. Open your Supabase project → **SQL Editor**:
    - Fresh setup: paste and run `supabase/schema.sql`.
-   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql` and `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`.
+   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql`, `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`, and `supabase/migrations/20261229_admin_delete_user.sql`.
 2. Add the following environment variables in **Settings → Secrets** (never commit literal keys; see `.env.example`):
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`

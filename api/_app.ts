@@ -20,6 +20,7 @@ const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;
 const ACCOUNT_NUM_REGEX = /^[0-9+ -]+$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const USER_ID_REGEX = /^[a-zA-Z0-9_-]{3,128}$/;
 const VALID_MILESTONE_THRESHOLDS = new Set([3000, 6000, 10000, 15000, 30000, 50000, 100000]);
 
 const INVESTMENT_TIER_MAP: Record<string, { cost: number; dailyReturn: number; durationDays: number }> = {
@@ -247,7 +248,15 @@ function requireUserSession(req: AuthedUserRequest, res: express.Response, next:
   next();
 }
 
-function requireAdminSession(req: express.Request, res: express.Response, next: express.NextFunction) {
+interface AuthedAdminRequest extends express.Request {
+  adminUsername?: string;
+}
+
+function requireAdminSession(
+  req: AuthedAdminRequest,
+  res: express.Response,
+  next: express.NextFunction
+) {
   if (req.method !== 'GET' && !verifyCsrf(req)) {
     res.status(403).json({ error: 'Invalid request origin.' });
     return;
@@ -259,6 +268,7 @@ function requireAdminSession(req: express.Request, res: express.Response, next: 
     res.status(401).json({ error: 'Administrator session required.' });
     return;
   }
+  req.adminUsername = verified.sub;
   next();
 }
 
@@ -1508,6 +1518,92 @@ export function createApiApp(): express.Express {
       handleServerError(res, err, 'Unable to delete coupon.');
     }
   });
+
+  app.delete(
+    '/api/admin/users/:id',
+    requireAdminSession,
+    async (req: AuthedAdminRequest, res) => {
+      const id = String(req.params.id || '').trim();
+      if (!USER_ID_REGEX.test(id)) {
+        res.status(400).json({ error: 'Invalid user ID format.' });
+        return;
+      }
+
+      const adminCreds = getAdminCredentials();
+      const sessionAdmin = (req.adminUsername || '').trim().toLowerCase();
+      const envAdmin = adminCreds.username.trim().toLowerCase();
+      if (id.toLowerCase() === sessionAdmin || id.toLowerCase() === envAdmin) {
+        res.status(403).json({ error: 'Cannot delete an administrator account.' });
+        return;
+      }
+
+      try {
+        const sb = getSupabase();
+
+        // Confirm target user exists before running atomic deletion
+        const { data: targetUser, error: findErr } = await sb
+          .from('users')
+          .select('id, mobile_number, referral_code')
+          .eq('id', id)
+          .maybeSingle();
+
+        if (findErr) {
+          res.status(500).json({ error: `Failed to look up user: ${findErr.message}` });
+          return;
+        }
+        if (!targetUser) {
+          res.status(404).json({ error: 'User account not found.' });
+          return;
+        }
+
+        const targetMobile = String(targetUser.mobile_number ?? '').trim().toLowerCase();
+        if (targetMobile && (targetMobile === sessionAdmin || targetMobile === envAdmin)) {
+          res.status(403).json({ error: 'Cannot delete the active administrator account.' });
+          return;
+        }
+
+        // AlphaXInvest authenticates investors strictly against public.users (not Supabase auth.users).
+        // Execute atomic deletion RPC: preserves downlines (sets referred_by = NULL),
+        // clears coupons.used_by, removes owned records, and deletes the public.users row.
+        const { data: rpcRows, error: rpcErr } = await sb.rpc('admin_delete_user', {
+          p_user_id: id,
+        });
+
+        if (rpcErr) {
+          if (rpcErr.message.includes('USER_NOT_FOUND')) {
+            res.status(404).json({ error: 'User account not found.' });
+            return;
+          }
+          if (rpcErr.code === 'PGRST202' || rpcErr.message.includes('admin_delete_user')) {
+            res.status(500).json({
+              error:
+                'Database RPC admin_delete_user is missing. Run supabase/migrations/20261229_admin_delete_user.sql in Supabase SQL Editor.',
+            });
+            return;
+          }
+          if (rpcErr.code === '23503') {
+            res.status(409).json({
+              error: `Foreign key constraint blocked deletion: ${rpcErr.message}`,
+            });
+            return;
+          }
+          res.status(500).json({ error: `Database error deleting user: ${rpcErr.message}` });
+          return;
+        }
+
+        const row = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+        res.json({
+          ok: true,
+          deletedUserId: String(row?.deleted_user_id ?? id),
+          deletedMobile: String(row?.deleted_mobile ?? targetUser.mobile_number ?? ''),
+          clearedDownlines: Number(row?.cleared_downlines ?? 0),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to delete user account.';
+        handleServerError(res, err, msg);
+      }
+    }
+  );
 
   app.patch('/api/admin/config', requireAdminSession, async (req, res) => {
     try {

@@ -438,6 +438,24 @@ export async function adminDeleteCoupon(code: string): Promise<void> {
   await apiJson(`/api/admin/coupons/${encodeURIComponent(code)}`, { method: 'DELETE' });
 }
 
+export interface DeleteUserResult {
+  deletedUserId: string;
+  deletedMobile: string;
+  clearedDownlines: number;
+}
+
+export async function adminDeleteUser(userId: string): Promise<DeleteUserResult> {
+  const data = await apiJson<DeleteUserResult>(
+    `/api/admin/users/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' }
+  );
+  return {
+    deletedUserId: String(data.deletedUserId ?? userId),
+    deletedMobile: String(data.deletedMobile ?? ''),
+    clearedDownlines: Number(data.clearedDownlines ?? 0),
+  };
+}
+
 export async function adminUploadQrAsset(
   file: File,
   kind: 'deposit' | 'community'

@@ -659,6 +659,60 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.admin_delete_user(p_user_id TEXT)
+RETURNS TABLE(
+  deleted_user_id TEXT,
+  deleted_mobile TEXT,
+  cleared_downlines INT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_user RECORD;
+  v_cleared INT := 0;
+BEGIN
+  SELECT id, mobile_number, referral_code
+    INTO v_user
+    FROM public.users
+    WHERE id = p_user_id
+    FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'USER_NOT_FOUND';
+  END IF;
+
+  IF v_user.referral_code IS NOT NULL AND length(trim(v_user.referral_code)) > 0 THEN
+    UPDATE public.users
+      SET referred_by = NULL
+      WHERE referred_by = v_user.referral_code
+        AND id <> p_user_id;
+    GET DIAGNOSTICS v_cleared = ROW_COUNT;
+
+    UPDATE public.referral_codes
+      SET referred_by = NULL
+      WHERE referred_by = v_user.referral_code
+        AND user_id <> p_user_id;
+  END IF;
+
+  DELETE FROM public.referral_bonuses
+    WHERE upline_user_id = p_user_id OR downline_user_id = p_user_id;
+
+  DELETE FROM public.milestone_claims WHERE user_id = p_user_id;
+  DELETE FROM public.roulette_logs WHERE user_id = p_user_id;
+  DELETE FROM public.withdrawals WHERE user_id = p_user_id;
+  DELETE FROM public.deposits WHERE user_id = p_user_id;
+  DELETE FROM public.investments WHERE user_id = p_user_id;
+  DELETE FROM public.referral_codes WHERE user_id = p_user_id;
+
+  UPDATE public.coupons SET used_by = NULL WHERE used_by = p_user_id;
+
+  DELETE FROM public.users WHERE id = p_user_id;
+
+  RETURN QUERY SELECT v_user.id, v_user.mobile_number, v_cleared;
+END;
+$$;
+
 -- Restrict RPC execution to service role only (never anonymous/public browser keys)
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
