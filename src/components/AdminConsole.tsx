@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Award,
   Dices,
   ExternalLink,
+  Gift,
   LogOut,
   Plus,
   QrCode,
@@ -29,13 +31,23 @@ import {
   CouponRecord,
   DepositRecord,
   fetchAdminOverview,
+  MilestoneClaimRecord,
+  ReferralBonusRecord,
   RouletteLogRecord,
   UserProfile,
   WithdrawalRecord,
 } from '../lib/services';
 import { ConfirmDialog } from './ConfirmDialog';
 
-type AdminTab = 'deposits' | 'withdrawals' | 'config' | 'coupons' | 'roulette' | 'users';
+type AdminTab =
+  | 'deposits'
+  | 'withdrawals'
+  | 'bonuses'
+  | 'milestones'
+  | 'config'
+  | 'coupons'
+  | 'roulette'
+  | 'users';
 
 interface PendingAction {
   kind:
@@ -74,6 +86,8 @@ export function AdminConsole() {
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
   const [rouletteLogs, setRouletteLogs] = useState<RouletteLogRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [referralBonuses, setReferralBonuses] = useState<ReferralBonusRecord[]>([]);
+  const [milestoneClaims, setMilestoneClaims] = useState<MilestoneClaimRecord[]>([]);
   const [config, setConfig] = useState<AppConfig>({
     activeDepositQrUrl: '',
     communityChatLink: '',
@@ -132,6 +146,8 @@ export function AdminConsole() {
       setCoupons(data.coupons);
       setRouletteLogs(data.rouletteLogs);
       setUsers(data.users);
+      setReferralBonuses(data.referralBonuses || []);
+      setMilestoneClaims(data.milestoneClaims || []);
       setConfig(data.config);
       setChatLinkInput(data.config.communityChatLink);
       setDataError('');
@@ -485,6 +501,8 @@ export function AdminConsole() {
             [
               { id: 'deposits', label: `Deposits (${pendingDepCount})`, icon: ArrowDownToLine },
               { id: 'withdrawals', label: `Withdrawals (${pendingWdCount})`, icon: ArrowUpFromLine },
+              { id: 'bonuses', label: `Referral Bonuses (${referralBonuses.length})`, icon: Gift },
+              { id: 'milestones', label: `Milestones (${milestoneClaims.length})`, icon: Award },
               { id: 'config', label: 'QR & Community', icon: QrCode },
               { id: 'coupons', label: 'Coupons', icon: Ticket },
               { id: 'roulette', label: 'Roulette Logs', icon: Dices },
@@ -1136,6 +1154,144 @@ export function AdminConsole() {
                           >
                             {row.houseProfit >= 0 ? '+' : ''}
                             {formatPhp(row.houseProfit)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* REFERRAL BONUSES AUDIT */}
+        {tab === 'bonuses' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                <p className="text-xs text-[#787061] mb-1">Issued Referral Bonuses</p>
+                <p className="font-mono text-2xl font-semibold tabular-nums text-[#1a1814]">
+                  {referralBonuses.length}
+                </p>
+              </div>
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                <p className="text-xs text-[#787061] mb-1">Total Bonus Payouts</p>
+                <p className="font-mono text-2xl font-semibold tabular-nums text-[#8c670d]">
+                  {formatPhp(referralBonuses.reduce((sum, b) => sum + b.bonusAmount, 0))}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
+                      <th className="text-left px-6 py-3">Date</th>
+                      <th className="text-left px-4 py-3">Level</th>
+                      <th className="text-left px-4 py-3">Upline</th>
+                      <th className="text-left px-4 py-3">Downline Buyer</th>
+                      <th className="text-right px-4 py-3">First Plan</th>
+                      <th className="text-right px-4 py-3">Rate</th>
+                      <th className="text-right px-6 py-3">Bonus</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e7e0d0]">
+                    {referralBonuses.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No first-plan referral bonuses issued yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      referralBonuses.map((b) => (
+                        <tr key={b.id} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
+                            {formatShortDate(b.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 text-xs font-medium text-[#8c670d] whitespace-nowrap">
+                            Level {b.level}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
+                            {userMobileMap.get(b.uplineUserId) || b.uplineUserId.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#524c41]">
+                            {userMobileMap.get(b.downlineUserId) || b.downlineUserId.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                            {formatPhp(b.planCost)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                            {b.percentage}%
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono font-semibold tabular-nums text-[#166534]">
+                            +{formatPhp(b.bonusAmount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MILESTONE CLAIMS AUDIT */}
+        {tab === 'milestones' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                <p className="text-xs text-[#787061] mb-1">Claimed Milestones</p>
+                <p className="font-mono text-2xl font-semibold tabular-nums text-[#1a1814]">
+                  {milestoneClaims.length}
+                </p>
+              </div>
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-5">
+                <p className="text-xs text-[#787061] mb-1">Total Milestone Rewards</p>
+                <p className="font-mono text-2xl font-semibold tabular-nums text-[#8c670d]">
+                  {formatPhp(milestoneClaims.reduce((sum, m) => sum + m.rewardAmount, 0))}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
+                      <th className="text-left px-6 py-3">Date Claimed</th>
+                      <th className="text-left px-4 py-3">Investor</th>
+                      <th className="text-right px-4 py-3">Threshold</th>
+                      <th className="text-right px-4 py-3">Volume at Claim</th>
+                      <th className="text-right px-6 py-3">Reward</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e7e0d0]">
+                    {milestoneClaims.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No milestone rewards claimed yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      milestoneClaims.map((m) => (
+                        <tr key={m.id} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
+                            {formatShortDate(m.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
+                            {userMobileMap.get(m.userId) || m.userId.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                            {formatPhp(m.milestoneThreshold)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                            {formatPhp(m.downlineVolumeAtClaim)}
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono font-semibold tabular-nums text-[#166534]">
+                            +{formatPhp(m.rewardAmount)}
                           </td>
                         </tr>
                       ))

@@ -87,6 +87,34 @@ export const ROULETTE_DISPLAY_SEGMENTS = [
 
 export const REFERRAL_SIGNUP_BONUS = 30;
 
+export interface ReferralBonusLevel {
+  level: 1 | 2 | 3;
+  label: string;
+  percentage: number;
+  description: string;
+}
+
+export const REFERRAL_BONUS_RATES: ReferralBonusLevel[] = [
+  { level: 1, label: 'Level 1', percentage: 25, description: 'Direct invite' },
+  { level: 2, label: 'Level 2', percentage: 2, description: 'Inviter of Level 1' },
+  { level: 3, label: 'Level 3', percentage: 1, description: 'Inviter of Level 2' },
+];
+
+export interface MilestoneTier {
+  threshold: number;
+  reward: number;
+}
+
+export const MILESTONE_TIERS: MilestoneTier[] = [
+  { threshold: 3000, reward: 100 },
+  { threshold: 6000, reward: 200 },
+  { threshold: 10000, reward: 500 },
+  { threshold: 15000, reward: 700 },
+  { threshold: 30000, reward: 1000 },
+  { threshold: 50000, reward: 3000 },
+  { threshold: 100000, reward: 6000 },
+];
+
 export const MOBILE_REGEX = /^[0-9+]+$/;
 export const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 export const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;

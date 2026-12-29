@@ -1,0 +1,281 @@
+-- AlphaXInvest Migration: 3-Level First-Plan Referral Invite Bonuses & Downline Investment Milestones
+-- Run this script once in Supabase Dashboard -> SQL Editor BEFORE deploying the updated app.
+-- Safe to re-run (idempotent).
+
+-- 1. Referral Bonus Ledger (strictly one bonus per downline buyer per upline level)
+CREATE TABLE IF NOT EXISTS public.referral_bonuses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  upline_user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  downline_user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  investment_id UUID NOT NULL REFERENCES public.investments(id) ON DELETE CASCADE,
+  level SMALLINT NOT NULL CHECK (level IN (1, 2, 3)),
+  plan_cost NUMERIC(14, 2) NOT NULL CHECK (plan_cost > 0),
+  percentage NUMERIC(5, 2) NOT NULL CHECK (percentage > 0),
+  bonus_amount NUMERIC(14, 2) NOT NULL CHECK (bonus_amount > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_referral_bonuses_downline_level UNIQUE (downline_user_id, level)
+);
+
+CREATE INDEX IF NOT EXISTS idx_referral_bonuses_upline ON public.referral_bonuses(upline_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_referral_bonuses_downline ON public.referral_bonuses(downline_user_id);
+CREATE INDEX IF NOT EXISTS idx_referral_bonuses_investment ON public.referral_bonuses(investment_id);
+
+-- 2. Downline Investment Milestone Claims (strictly one claim per user per threshold)
+CREATE TABLE IF NOT EXISTS public.milestone_claims (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  milestone_threshold NUMERIC(14, 2) NOT NULL CHECK (milestone_threshold IN (
+    3000, 6000, 10000, 15000, 30000, 50000, 100000
+  )),
+  reward_amount NUMERIC(14, 2) NOT NULL CHECK (reward_amount > 0),
+  downline_volume_at_claim NUMERIC(14, 2) NOT NULL CHECK (downline_volume_at_claim >= milestone_threshold),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_milestone_claims_user_threshold UNIQUE (user_id, milestone_threshold)
+);
+
+CREATE INDEX IF NOT EXISTS idx_milestone_claims_user_id ON public.milestone_claims(user_id, created_at DESC);
+
+-- 3. Row Level Security & Service Role Grants
+ALTER TABLE public.referral_bonuses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.milestone_claims ENABLE ROW LEVEL SECURITY;
+
+GRANT ALL PRIVILEGES ON TABLE public.referral_bonuses TO service_role;
+GRANT ALL PRIVILEGES ON TABLE public.milestone_claims TO service_role;
+
+-- 4. Atomic Downline Volume Calculator (3-level team, paying members only)
+CREATE OR REPLACE FUNCTION public.get_downline_plan_volume(p_user_id TEXT)
+RETURNS TABLE(
+  total_volume NUMERIC(14, 2),
+  paying_downlines INT,
+  total_downlines INT,
+  l1_count INT,
+  l2_count INT,
+  l3_count INT
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  WITH RECURSIVE tree AS (
+    SELECT
+      u.id,
+      u.referral_code,
+      1 AS depth,
+      ARRAY[p_user_id, u.id] AS path
+    FROM public.users root
+    JOIN public.users u ON u.referred_by = root.referral_code
+    WHERE root.id = p_user_id AND u.id <> p_user_id
+    UNION ALL
+    SELECT
+      c.id,
+      c.referral_code,
+      t.depth + 1 AS depth,
+      t.path || c.id
+    FROM tree t
+    JOIN public.users c ON c.referred_by = t.referral_code
+    WHERE t.depth < 3 AND NOT (c.id = ANY(t.path))
+  ),
+  dedup AS (
+    SELECT id, MIN(depth) AS depth
+    FROM tree
+    GROUP BY id
+  ),
+  volume_stats AS (
+    SELECT
+      COALESCE(SUM(i.cost), 0)::NUMERIC(14, 2) AS total_vol,
+      COUNT(DISTINCT i.user_id)::INT AS paying_cnt
+    FROM dedup d
+    JOIN public.investments i ON i.user_id = d.id
+  )
+  SELECT
+    v.total_vol AS total_volume,
+    v.paying_cnt AS paying_downlines,
+    (SELECT COUNT(*)::INT FROM dedup) AS total_downlines,
+    (SELECT COUNT(*)::INT FROM dedup WHERE depth = 1) AS l1_count,
+    (SELECT COUNT(*)::INT FROM dedup WHERE depth = 2) AS l2_count,
+    (SELECT COUNT(*)::INT FROM dedup WHERE depth = 3) AS l3_count
+  FROM volume_stats v;
+$$;
+
+-- 5. Update purchase_investment to atomically award 3-Level First-Plan Referral Bonuses
+CREATE OR REPLACE FUNCTION public.purchase_investment(
+  p_user_id TEXT,
+  p_plan_name TEXT,
+  p_cost NUMERIC,
+  p_daily_return NUMERIC,
+  p_duration_days INT
+) RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_balance NUMERIC(14, 2);
+  v_referred_by TEXT;
+  v_prior_count INT;
+  v_inv_id UUID;
+  v_level INT;
+  v_pct NUMERIC(5, 2);
+  v_bonus NUMERIC(14, 2);
+  v_current_ref TEXT;
+  v_upline RECORD;
+  v_seen_ids TEXT[] := ARRAY[p_user_id];
+  v_bonus_id UUID;
+BEGIN
+  SELECT balance, referred_by
+    INTO v_balance, v_referred_by
+    FROM public.users
+    WHERE id = p_user_id
+    FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'USER_NOT_FOUND';
+  END IF;
+  IF v_balance < p_cost THEN
+    RAISE EXCEPTION 'INSUFFICIENT_BALANCE';
+  END IF;
+
+  -- Check if this is the buyer's very first plan purchase ever BEFORE inserting
+  SELECT COUNT(*)::INT INTO v_prior_count
+    FROM public.investments
+    WHERE user_id = p_user_id;
+
+  UPDATE public.users
+    SET balance = ROUND(balance - p_cost, 2)
+    WHERE id = p_user_id;
+
+  INSERT INTO public.investments (
+    user_id, plan_name, cost, daily_return, days_remaining, days_collected_count, last_collected_at, created_at
+  ) VALUES (
+    p_user_id, p_plan_name, p_cost, p_daily_return, p_duration_days, 0, now(), now()
+  )
+  RETURNING id INTO v_inv_id;
+
+  -- Trigger one-time 3-level referral bonuses ONLY on first plan purchase
+  IF v_prior_count = 0 AND v_referred_by IS NOT NULL AND length(trim(v_referred_by)) > 0 THEN
+    v_current_ref := v_referred_by;
+
+    FOR v_level IN 1..3 LOOP
+      EXIT WHEN v_current_ref IS NULL OR length(trim(v_current_ref)) = 0;
+
+      SELECT id, referred_by
+        INTO v_upline
+        FROM public.users
+        WHERE referral_code = v_current_ref
+        LIMIT 1;
+
+      EXIT WHEN NOT FOUND;
+      EXIT WHEN v_upline.id = ANY(v_seen_ids);
+
+      v_seen_ids := v_seen_ids || v_upline.id;
+      v_pct := CASE v_level
+        WHEN 1 THEN 25.00
+        WHEN 2 THEN 2.00
+        WHEN 3 THEN 1.00
+      END;
+      v_bonus := ROUND(p_cost * (v_pct / 100.0), 2);
+
+      IF v_bonus > 0 THEN
+        v_bonus_id := NULL;
+        INSERT INTO public.referral_bonuses (
+          upline_user_id, downline_user_id, investment_id, level, plan_cost, percentage, bonus_amount, created_at
+        ) VALUES (
+          v_upline.id, p_user_id, v_inv_id, v_level, ROUND(p_cost, 2), v_pct, v_bonus, now()
+        )
+        ON CONFLICT (downline_user_id, level) DO NOTHING
+        RETURNING id INTO v_bonus_id;
+
+        -- Credit balance strictly once when the unique ledger row was newly created
+        IF v_bonus_id IS NOT NULL THEN
+          UPDATE public.users
+            SET balance = ROUND(balance + v_bonus, 2)
+            WHERE id = v_upline.id;
+        END IF;
+      END IF;
+
+      v_current_ref := v_upline.referred_by;
+    END LOOP;
+  END IF;
+
+  RETURN v_inv_id;
+END;
+$$;
+
+-- 6. Atomic Downline Milestone Claim RPC (server-verified threshold & real-time volume)
+CREATE OR REPLACE FUNCTION public.claim_milestone_reward(
+  p_user_id TEXT,
+  p_threshold NUMERIC
+) RETURNS TABLE(reward_amount NUMERIC, downline_volume NUMERIC)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_reward NUMERIC(14, 2);
+  v_volume NUMERIC(14, 2);
+  v_claim_id UUID;
+BEGIN
+  v_reward := CASE p_threshold
+    WHEN 3000 THEN 100.00
+    WHEN 6000 THEN 200.00
+    WHEN 10000 THEN 500.00
+    WHEN 15000 THEN 700.00
+    WHEN 30000 THEN 1000.00
+    WHEN 50000 THEN 3000.00
+    WHEN 100000 THEN 6000.00
+    ELSE NULL
+  END;
+
+  IF v_reward IS NULL THEN
+    RAISE EXCEPTION 'INVALID_MILESTONE';
+  END IF;
+
+  PERFORM 1 FROM public.users WHERE id = p_user_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'USER_NOT_FOUND';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.milestone_claims
+    WHERE user_id = p_user_id AND milestone_threshold = p_threshold
+  ) THEN
+    RAISE EXCEPTION 'ALREADY_CLAIMED';
+  END IF;
+
+  SELECT g.total_volume INTO v_volume
+    FROM public.get_downline_plan_volume(p_user_id) g;
+
+  v_volume := COALESCE(v_volume, 0);
+
+  IF v_volume < p_threshold THEN
+    RAISE EXCEPTION 'MILESTONE_NOT_REACHED';
+  END IF;
+
+  INSERT INTO public.milestone_claims (
+    user_id, milestone_threshold, reward_amount, downline_volume_at_claim, created_at
+  ) VALUES (
+    p_user_id, p_threshold, v_reward, v_volume, now()
+  )
+  ON CONFLICT (user_id, milestone_threshold) DO NOTHING
+  RETURNING id INTO v_claim_id;
+
+  IF v_claim_id IS NULL THEN
+    RAISE EXCEPTION 'ALREADY_CLAIMED';
+  END IF;
+
+  UPDATE public.users
+    SET balance = ROUND(balance + v_reward, 2)
+    WHERE id = p_user_id;
+
+  reward_amount := v_reward;
+  downline_volume := v_volume;
+  RETURN NEXT;
+END;
+$$;
+
+-- 7. Restrict RPC execution strictly to service_role
+REVOKE EXECUTE ON FUNCTION public.get_downline_plan_volume(TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.purchase_investment(TEXT, TEXT, NUMERIC, NUMERIC, INT) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.claim_milestone_reward(TEXT, NUMERIC) FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.get_downline_plan_volume(TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.purchase_investment(TEXT, TEXT, NUMERIC, NUMERIC, INT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.claim_milestone_reward(TEXT, NUMERIC) TO service_role;

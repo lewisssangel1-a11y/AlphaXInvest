@@ -104,12 +104,53 @@ export interface PortfolioPayload {
   settlement: SettlementSummary;
 }
 
+export interface ReferralBonusRecord {
+  id: string;
+  uplineUserId: string;
+  downlineUserId: string;
+  downlineMaskedMobile?: string;
+  investmentId: string;
+  level: 1 | 2 | 3;
+  planCost: number;
+  percentage: number;
+  bonusAmount: number;
+  createdAt: string | null;
+}
+
+export interface MilestoneClaimRecord {
+  id: string;
+  userId: string;
+  milestoneThreshold: number;
+  rewardAmount: number;
+  downlineVolumeAtClaim: number;
+  createdAt: string | null;
+}
+
+export interface TeamVolumeSummary {
+  totalVolume: number;
+  payingDownlines: number;
+  totalDownlines: number;
+  l1Count: number;
+  l2Count: number;
+  l3Count: number;
+}
+
+export interface TeamOverviewPayload {
+  referrals: ReferralEntry[];
+  bonuses: ReferralBonusRecord[];
+  totalBonusEarned: number;
+  teamVolume: TeamVolumeSummary;
+  milestoneClaims: MilestoneClaimRecord[];
+}
+
 export interface AdminOverviewPayload {
   deposits: DepositRecord[];
   withdrawals: WithdrawalRecord[];
   coupons: CouponRecord[];
   rouletteLogs: RouletteLogRecord[];
   users: UserProfile[];
+  referralBonuses: ReferralBonusRecord[];
+  milestoneClaims: MilestoneClaimRecord[];
   config: AppConfig;
 }
 
@@ -277,9 +318,20 @@ export async function redeemCoupon(rawCode: string): Promise<number> {
   return Number(data.amount ?? 0);
 }
 
-export async function fetchUserReferrals(): Promise<ReferralEntry[]> {
-  const data = await apiJson<{ referrals: ReferralEntry[] }>('/api/referrals', { method: 'GET' });
-  return data.referrals || [];
+export async function fetchUserTeamOverview(): Promise<TeamOverviewPayload> {
+  return apiJson<TeamOverviewPayload>('/api/referrals', { method: 'GET' });
+}
+
+export async function claimMilestoneReward(
+  threshold: number
+): Promise<{ rewardAmount: number; threshold: number; downlineVolume: number }> {
+  return apiJson<{ rewardAmount: number; threshold: number; downlineVolume: number }>(
+    '/api/milestones/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify({ threshold }),
+    }
+  );
 }
 
 export interface RouletteSpinResult {

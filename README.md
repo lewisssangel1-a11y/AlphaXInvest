@@ -24,8 +24,23 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 - **Isolated Admin Cookie (`alphax_admin_session`)**: Admin login (`POST /api/admin/login`) validates strictly against server-side `ADMIN_USERNAME` and `ADMIN_PASSWORD` environment variables (defaulting cleanly on the server when unset until overridden in Secrets) and sets a separate `HttpOnly; Secure; SameSite=None; Partitioned` cookie signed with `SESSION_SECRET`.
 - **Live Queues & Settlement**: Loads live Supabase data via `GET /api/admin/overview` with reference-number search, status filters, manual Refresh, and confirmation-gated Approve/Reject/Mark as Paid actions, coupon creation/deletion, roulette profit audit logs, and independent `activeDepositQrUrl`, `communityQrUrl`, and `communityChatLink` controls.
 
+### 4. 3-Level First-Plan Referral Bonuses & Downline Investment Milestones
+- **Migration (`supabase/migrations/20261229_referral_and_milestones.sql`)**: Creates `public.referral_bonuses` (`UNIQUE (downline_user_id, level)`) and `public.milestone_claims` (`UNIQUE (user_id, milestone_threshold)`) with RLS enabled, `GRANT ALL PRIVILEGES` to `service_role`, `get_downline_plan_volume`, updated `purchase_investment`, and `claim_milestone_reward` atomic RPCs.
+- **3-Level First-Plan Referral Bonus**: Triggered atomically inside `purchase_investment` **only when the buyer has zero prior records in `investments`**:
+  - Level 1 (Direct Invite): **25%** of plan cost
+  - Level 2 (Inviter of Level 1): **2%** of plan cost
+  - Level 3 (Inviter of Level 2): **1%** of plan cost
+  - Subsequent plan purchases by the same user award **no** referral bonuses.
+- **Downline Investment Milestones (Team Volume from paying Levels 1–3 members only)**:
+  - `₱3,000` → `₱100` | `₱6,000` → `₱200` | `₱10,000` → `₱500` | `₱15,000` → `₱700` | `₱30,000` → `₱1,000` | `₱50,000` → `₱3,000` | `₱100,000` → `₱6,000`
+  - Unfunded signups contribute `₱0.00`. Each threshold can only be claimed once per user.
+- **API Endpoints**:
+  - `GET /api/referrals` (returns direct referrals, live `referral_bonuses` history, total earned, live paying downline volume, and claimed milestones)
+  - `POST /api/milestones/claim` (server-side volume validation + atomic balance credit)
+  - `GET /api/admin/overview` (includes read visibility for `referralBonuses` and `milestoneClaims` in `/admin2026`)
+
 ## Setup Instructions
-1. Open your Supabase project → **SQL Editor**, paste the contents of `supabase/schema.sql`, and run it once to create all tables, RLS policies, atomic RPC functions, and the `admin-qr` storage bucket.
+1. Open your Supabase project → **SQL Editor**, paste the contents of `supabase/schema.sql` (fresh setup) or `supabase/migrations/20261229_referral_and_milestones.sql` (existing database), and run it once.
 2. Add the following environment variables in **Settings → Secrets** (never commit literal keys; see `.env.example`):
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`

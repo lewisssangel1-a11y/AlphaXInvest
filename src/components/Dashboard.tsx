@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Award,
   Check,
   Copy,
   Dices,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   QrCode,
@@ -21,16 +23,21 @@ import {
   INVESTMENT_TIERS,
   InvestmentTier,
   isSafeHttpUrl,
+  MILESTONE_TIERS,
+  REFERRAL_BONUS_RATES,
   REFERRAL_SIGNUP_BONUS,
 } from '../lib/constants';
 import {
   AppConfig,
+  claimMilestoneReward,
   DepositRecord,
   fetchPortfolio,
-  fetchUserReferrals,
+  fetchUserTeamOverview,
   InvestmentRecord,
+  MilestoneClaimRecord,
   purchaseInvestment,
   redeemCoupon,
+  ReferralBonusRecord,
   ReferralEntry,
   RouletteLogRecord,
   savePayoutAccount,
@@ -38,6 +45,7 @@ import {
   signOutInvestor,
   submitDeposit,
   submitWithdrawal,
+  TeamVolumeSummary,
   UserProfile,
   WithdrawalRecord,
 } from '../lib/services';
@@ -84,6 +92,20 @@ export function Dashboard({
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
   const [rouletteLogs, setRouletteLogs] = useState<RouletteLogRecord[]>([]);
   const [referrals, setReferrals] = useState<ReferralEntry[]>([]);
+  const [referralBonuses, setReferralBonuses] = useState<ReferralBonusRecord[]>([]);
+  const [totalBonusEarned, setTotalBonusEarned] = useState(0);
+  const [teamVolume, setTeamVolume] = useState<TeamVolumeSummary>({
+    totalVolume: 0,
+    payingDownlines: 0,
+    totalDownlines: 0,
+    l1Count: 0,
+    l2Count: 0,
+    l3Count: 0,
+  });
+  const [milestoneClaims, setMilestoneClaims] = useState<MilestoneClaimRecord[]>([]);
+  const [teamError, setTeamError] = useState('');
+  const [claimingThreshold, setClaimingThreshold] = useState<number | null>(null);
+  const [milestoneMsg, setMilestoneMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [config, setConfig] = useState<AppConfig>({
     activeDepositQrUrl: '',
     communityChatLink: '',
@@ -166,13 +188,29 @@ export function Dashboard({
     void loadPortfolio(true);
   }, [loadPortfolio]);
 
+  const loadTeamOverview = useCallback(async () => {
+    try {
+      const overview = await fetchUserTeamOverview();
+      setReferrals(overview.referrals);
+      setReferralBonuses(overview.bonuses);
+      setTotalBonusEarned(overview.totalBonusEarned);
+      setTeamVolume(overview.teamVolume);
+      setMilestoneClaims(overview.milestoneClaims);
+      setTeamError('');
+    } catch (err) {
+      setTeamError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load referral bonuses and milestones.'
+      );
+    }
+  }, []);
+
   useEffect(() => {
     if (activeTab === 'team' && profile.referralCode) {
-      void fetchUserReferrals()
-        .then(setReferrals)
-        .catch(() => setReferrals([]));
+      void loadTeamOverview();
     }
-  }, [activeTab, profile.referralCode]);
+  }, [activeTab, profile.referralCode, loadTeamOverview]);
 
   const activeInvestments = useMemo(
     () => investments.filter((inv) => inv.daysRemaining > 0),
@@ -467,7 +505,10 @@ export function Dashboard({
           <div className="flex items-center gap-3 sm:gap-4 shrink-0">
             <button
               type="button"
-              onClick={() => void loadPortfolio(false)}
+              onClick={() => {
+                void loadPortfolio(false);
+                if (activeTab === 'team') void loadTeamOverview();
+              }}
               disabled={refreshing}
               aria-label="Refresh portfolio"
               className="p-2 rounded-lg text-[#524c41] hover:bg-[#f5efe0] disabled:opacity-50"
@@ -1156,6 +1197,253 @@ export function Dashboard({
                     {copiedRef ? 'Copied Link' : 'Copy Invite Link'}
                   </button>
                 </div>
+              </div>
+
+              {teamError && (
+                <div className="p-3.5 bg-[#fef2f2] border border-[#fecaca] rounded-xl text-xs text-[#991b1b]">
+                  {teamError}
+                </div>
+              )}
+
+              {/* 3-Level First-Plan Referral Bonus Breakdown */}
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                      3-Level First-Plan Referral Bonus
+                    </h3>
+                    <p className="text-xs text-[#524c41] mt-1">
+                      Bonuses apply strictly to each downline member&apos;s very first investment plan purchase only. Subsequent plan purchases do not generate referral commissions.
+                    </p>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0">
+                    <p className="text-[11px] text-[#787061]">Total Bonus Earned</p>
+                    <p className="font-mono text-xl font-semibold text-[#8c670d] tabular-nums">
+                      {formatPhp(totalBonusEarned)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {REFERRAL_BONUS_RATES.map((tier) => {
+                    const count =
+                      tier.level === 1
+                        ? teamVolume.l1Count
+                        : tier.level === 2
+                        ? teamVolume.l2Count
+                        : teamVolume.l3Count;
+                    return (
+                      <div
+                        key={tier.level}
+                        className="bg-[#fcfbf7] border border-[#e7e0d0] rounded-xl p-5 flex items-start justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-xs font-medium text-[#787061]">{tier.label}</p>
+                          <p className="font-mono text-3xl font-semibold text-[#1a1814] tabular-nums mt-1">
+                            {tier.percentage}%
+                          </p>
+                          <p className="text-xs text-[#524c41] mt-1">{tier.description}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[11px] text-[#787061]">Members</p>
+                          <p className="font-mono text-sm font-semibold text-[#8c670d] tabular-nums">
+                            {count}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Downline Investment Milestones (7 Tiers) */}
+              <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-2 text-xs font-medium text-[#8c670d] mb-1">
+                      <Award className="w-4 h-4" />
+                      <span>Team Volume Rewards</span>
+                    </div>
+                    <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                      Downline Investment Milestones
+                    </h3>
+                    <p className="text-xs text-[#524c41] mt-1">
+                      Counts purchased plans from active paying members across Levels 1–3 only. Unfunded signups contribute ₱0.00.
+                    </p>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0">
+                    <p className="text-[11px] text-[#787061]">
+                      Total Downline Plans ({teamVolume.payingDownlines} paying / {teamVolume.totalDownlines} total)
+                    </p>
+                    <p className="font-mono text-2xl font-semibold text-[#1a1814] tabular-nums">
+                      {formatPhp(teamVolume.totalVolume)}
+                    </p>
+                  </div>
+                </div>
+
+                {milestoneMsg && (
+                  <div
+                    className={`p-3 rounded-lg border text-xs ${
+                      milestoneMsg.type === 'ok'
+                        ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                        : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                    }`}
+                  >
+                    {milestoneMsg.text}
+                  </div>
+                )}
+
+                <div className="divide-y divide-[#e7e0d0] border border-[#e7e0d0] rounded-xl overflow-hidden">
+                  {MILESTONE_TIERS.map((tier) => {
+                    const claimedRecord = milestoneClaims.find(
+                      (c) => Number(c.milestoneThreshold) === tier.threshold
+                    );
+                    const isClaimed = Boolean(claimedRecord);
+                    const isUnlocked = teamVolume.totalVolume >= tier.threshold;
+                    const progressPct = Math.min(
+                      100,
+                      Math.round((teamVolume.totalVolume / tier.threshold) * 100)
+                    );
+                    const isBusy = claimingThreshold === tier.threshold;
+
+                    return (
+                      <div
+                        key={tier.threshold}
+                        className="p-4 sm:px-5 bg-white hover:bg-[#faf8f3] flex flex-col sm:flex-row sm:items-center gap-4"
+                      >
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p className="text-sm font-medium text-[#1a1814]">
+                              <span className="font-mono font-semibold tabular-nums">
+                                {formatPhp(tier.threshold)}
+                              </span>{' '}
+                              <span className="text-[#787061]">team plans</span>
+                            </p>
+                            <p className="text-xs font-mono font-semibold text-[#8c670d] tabular-nums">
+                              Reward: +{formatPhp(tier.reward)}
+                            </p>
+                          </div>
+                          <div className="w-full h-2 bg-[#f5efe0] rounded-full overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                isClaimed
+                                  ? 'bg-[#166534]'
+                                  : isUnlocked
+                                  ? 'bg-[#8c670d]'
+                                  : 'bg-[#c29523]/70'
+                              }`}
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-[#787061] font-mono tabular-nums">
+                            <span>
+                              {formatPhp(Math.min(teamVolume.totalVolume, tier.threshold))} / {formatPhp(tier.threshold)}
+                            </span>
+                            <span>{progressPct}%</span>
+                          </div>
+                        </div>
+
+                        <div className="sm:w-32 shrink-0 flex sm:justify-end">
+                          {isClaimed ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#166534]">
+                              <Check className="w-3.5 h-3.5" />
+                              Claimed
+                            </span>
+                          ) : isUnlocked ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setMilestoneMsg(null);
+                                setClaimingThreshold(tier.threshold);
+                                try {
+                                  const res = await claimMilestoneReward(tier.threshold);
+                                  setMilestoneMsg({
+                                    type: 'ok',
+                                    text: `Milestone reward claimed! ${formatPhp(res.rewardAmount)} credited to your wallet balance.`,
+                                  });
+                                  await Promise.all([loadTeamOverview(), loadPortfolio(false)]);
+                                } catch (err) {
+                                  setMilestoneMsg({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Unable to claim milestone reward.',
+                                  });
+                                } finally {
+                                  setClaimingThreshold(null);
+                                }
+                              }}
+                              className="w-full sm:w-auto px-4 py-2 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                            >
+                              {isBusy ? 'Claiming...' : 'Claim'}
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#787061]">
+                              <Lock className="w-3.5 h-3.5" />
+                              Locked
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Referral Bonus History */}
+              <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-[#e7e0d0] flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-[#1a1814]">Referral Bonus History</h3>
+                  <span className="text-xs text-[#787061] tabular-nums">
+                    {referralBonuses.length} payouts
+                  </span>
+                </div>
+                {referralBonuses.length === 0 ? (
+                  <div className="px-6 py-10 text-center text-sm text-[#787061]">
+                    No first-plan referral bonuses earned yet. Bonuses credit automatically when your downlines purchase their first plan.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
+                          <th className="text-left px-6 py-3">Date</th>
+                          <th className="text-left px-4 py-3">Level</th>
+                          <th className="text-left px-4 py-3">Downline</th>
+                          <th className="text-right px-4 py-3">First Plan</th>
+                          <th className="text-right px-4 py-3">Rate</th>
+                          <th className="text-right px-6 py-3">Bonus Credited</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e7e0d0]">
+                        {referralBonuses.map((b) => (
+                          <tr key={b.id} className="hover:bg-[#faf8f3]">
+                            <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
+                              {formatShortDate(b.createdAt)}
+                            </td>
+                            <td className="px-4 py-3 text-xs font-medium text-[#8c670d] whitespace-nowrap">
+                              Level {b.level}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
+                              {b.downlineMaskedMobile || b.downlineUserId.slice(0, 10)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                              {formatPhp(b.planCost)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-[#524c41]">
+                              {b.percentage}%
+                            </td>
+                            <td className="px-6 py-3 text-right font-mono font-semibold tabular-nums text-[#166534]">
+                              +{formatPhp(b.bonusAmount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* Permanently Embedded Community Assets (Independent Fields) */}

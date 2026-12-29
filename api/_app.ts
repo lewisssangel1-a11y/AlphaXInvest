@@ -18,6 +18,7 @@ const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;
 const ACCOUNT_NUM_REGEX = /^[0-9+ -]+$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_MILESTONE_THRESHOLDS = new Set([3000, 6000, 10000, 15000, 30000, 50000, 100000]);
 
 const INVESTMENT_TIER_MAP: Record<string, { cost: number; dailyReturn: number; durationDays: number }> = {
   'Spark 150': { cost: 150, dailyReturn: 25, durationDays: 28 },
@@ -336,6 +337,32 @@ function mapRouletteLog(row: Record<string, unknown>) {
     payout: Number(row.payout ?? 0),
     playerProfit: Number(row.player_profit ?? 0),
     houseProfit: Number(row.house_profit ?? 0),
+    createdAt: row.created_at ? String(row.created_at) : null,
+  };
+}
+
+function mapReferralBonus(row: Record<string, unknown>, downlineMaskedMobile?: string) {
+  return {
+    id: String(row.id),
+    uplineUserId: String(row.upline_user_id),
+    downlineUserId: String(row.downline_user_id),
+    ...(downlineMaskedMobile ? { downlineMaskedMobile } : {}),
+    investmentId: String(row.investment_id),
+    level: Number(row.level) as 1 | 2 | 3,
+    planCost: Number(row.plan_cost ?? 0),
+    percentage: Number(row.percentage ?? 0),
+    bonusAmount: Number(row.bonus_amount ?? 0),
+    createdAt: row.created_at ? String(row.created_at) : null,
+  };
+}
+
+function mapMilestoneClaim(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    milestoneThreshold: Number(row.milestone_threshold ?? 0),
+    rewardAmount: Number(row.reward_amount ?? 0),
+    downlineVolumeAtClaim: Number(row.downline_volume_at_claim ?? 0),
     createdAt: row.created_at ? String(row.created_at) : null,
   };
 }
@@ -829,32 +856,133 @@ export function createApiApp(): express.Express {
   app.get('/api/referrals', requireUserSession, async (req: AuthedUserRequest, res) => {
     try {
       const sb = getSupabase();
+      const userId = req.userId!;
       const { data: me, error: meErr } = await sb
         .from('users')
         .select('referral_code')
-        .eq('id', req.userId!)
+        .eq('id', userId)
         .single();
       if (meErr) throw meErr;
 
-      const { data: rows, error } = await sb
-        .from('referral_codes')
-        .select('code, user_id, referred_by, masked_mobile, created_at')
-        .eq('referred_by', String(me.referral_code))
-        .order('created_at', { ascending: false })
-        .limit(100);
-      if (error) throw error;
+      const [refRes, bonusRes, claimRes, volumeRes] = await Promise.all([
+        sb
+          .from('referral_codes')
+          .select('code, user_id, referred_by, masked_mobile, created_at')
+          .eq('referred_by', String(me.referral_code))
+          .order('created_at', { ascending: false })
+          .limit(100),
+        sb
+          .from('referral_bonuses')
+          .select('*')
+          .eq('upline_user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100),
+        sb
+          .from('milestone_claims')
+          .select('*')
+          .eq('user_id', userId)
+          .order('milestone_threshold', { ascending: true }),
+        sb.rpc('get_downline_plan_volume', { p_user_id: userId }),
+      ]);
+
+      if (refRes.error) throw refRes.error;
+      if (bonusRes.error) throw bonusRes.error;
+      if (claimRes.error) throw claimRes.error;
+      if (volumeRes.error) throw volumeRes.error;
+
+      const bonusRows = bonusRes.data || [];
+      const downlineIds = Array.from(new Set(bonusRows.map((b) => String(b.downline_user_id))));
+      const maskedMap = new Map<string, string>();
+      if (downlineIds.length > 0) {
+        const { data: dlRows } = await sb
+          .from('referral_codes')
+          .select('user_id, masked_mobile')
+          .in('user_id', downlineIds);
+        (dlRows || []).forEach((r) => {
+          maskedMap.set(String(r.user_id), String(r.masked_mobile ?? ''));
+        });
+      }
+
+      const bonuses = bonusRows.map((b) =>
+        mapReferralBonus(b, maskedMap.get(String(b.downline_user_id)))
+      );
+      const totalBonusEarned = Math.round(
+        bonuses.reduce((sum, b) => sum + b.bonusAmount, 0) * 100
+      ) / 100;
+
+      const volRow = Array.isArray(volumeRes.data) ? volumeRes.data[0] : volumeRes.data;
+      const teamVolume = {
+        totalVolume: Number(volRow?.total_volume ?? 0),
+        payingDownlines: Number(volRow?.paying_downlines ?? 0),
+        totalDownlines: Number(volRow?.total_downlines ?? 0),
+        l1Count: Number(volRow?.l1_count ?? 0),
+        l2Count: Number(volRow?.l2_count ?? 0),
+        l3Count: Number(volRow?.l3_count ?? 0),
+      };
 
       res.json({
-        referrals: (rows || []).map((r) => ({
+        referrals: (refRes.data || []).map((r) => ({
           code: String(r.code),
           userId: String(r.user_id),
           referredBy: typeof r.referred_by === 'string' ? r.referred_by : null,
           maskedMobile: String(r.masked_mobile ?? ''),
           createdAt: r.created_at ? String(r.created_at) : null,
         })),
+        bonuses,
+        totalBonusEarned,
+        teamVolume,
+        milestoneClaims: (claimRes.data || []).map(mapMilestoneClaim),
       });
     } catch (err) {
-      handleServerError(res, err, 'Unable to load referrals.');
+      handleServerError(
+        res,
+        err,
+        'Unable to load referrals and milestones. Ensure the latest SQL migration has been run in Supabase.'
+      );
+    }
+  });
+
+  app.post('/api/milestones/claim', requireUserSession, async (req: AuthedUserRequest, res) => {
+    try {
+      const threshold = Number(req.body?.threshold);
+      if (!Number.isFinite(threshold) || !VALID_MILESTONE_THRESHOLDS.has(threshold)) {
+        res.status(400).json({ error: 'Invalid milestone threshold selected.' });
+        return;
+      }
+
+      const sb = getSupabase();
+      const { data, error } = await sb.rpc('claim_milestone_reward', {
+        p_user_id: req.userId!,
+        p_threshold: threshold,
+      });
+
+      if (error) {
+        if (error.message.includes('INVALID_MILESTONE')) {
+          res.status(400).json({ error: 'Invalid milestone threshold selected.' });
+          return;
+        }
+        if (error.message.includes('ALREADY_CLAIMED')) {
+          res.status(409).json({ error: 'You have already claimed this milestone reward.' });
+          return;
+        }
+        if (error.message.includes('MILESTONE_NOT_REACHED')) {
+          res.status(400).json({
+            error: 'Your paying downline plan volume has not reached this milestone yet.',
+          });
+          return;
+        }
+        throw error;
+      }
+
+      const row = Array.isArray(data) ? data[0] : data;
+      res.status(201).json({
+        ok: true,
+        threshold,
+        rewardAmount: Number(row?.reward_amount ?? 0),
+        downlineVolume: Number(row?.downline_volume ?? 0),
+      });
+    } catch (err) {
+      handleServerError(res, err, 'Unable to claim milestone reward.');
     }
   });
 
@@ -983,30 +1111,43 @@ export function createApiApp(): express.Express {
   app.get('/api/admin/overview', requireAdminSession, async (_req, res) => {
     try {
       const sb = getSupabase();
-      const [depRes, wdRes, coupRes, logRes, usrRes, cfgRes] = await Promise.all([
-        sb.from('deposits').select('*').order('created_at', { ascending: false }).limit(200),
-        sb.from('withdrawals').select('*').order('created_at', { ascending: false }).limit(200),
-        sb.from('coupons').select('*').order('created_at', { ascending: false }).limit(200),
-        sb.from('roulette_logs').select('*').order('created_at', { ascending: false }).limit(200),
-        sb
-          .from('users')
-          .select(
-            'id, mobile_number, balance, referral_code, referred_by, withdrawal_method, account_name, account_number, created_at'
-          )
-          .order('created_at', { ascending: false })
-          .limit(200),
-        sb
-          .from('app_config')
-          .select('active_deposit_qr_url, community_chat_link, community_qr_url')
-          .eq('id', 'appConfig')
-          .maybeSingle(),
-      ]);
+      const [depRes, wdRes, coupRes, logRes, usrRes, cfgRes, refBonusRes, milestoneRes] =
+        await Promise.all([
+          sb.from('deposits').select('*').order('created_at', { ascending: false }).limit(200),
+          sb.from('withdrawals').select('*').order('created_at', { ascending: false }).limit(200),
+          sb.from('coupons').select('*').order('created_at', { ascending: false }).limit(200),
+          sb.from('roulette_logs').select('*').order('created_at', { ascending: false }).limit(200),
+          sb
+            .from('users')
+            .select(
+              'id, mobile_number, balance, referral_code, referred_by, withdrawal_method, account_name, account_number, created_at'
+            )
+            .order('created_at', { ascending: false })
+            .limit(200),
+          sb
+            .from('app_config')
+            .select('active_deposit_qr_url, community_chat_link, community_qr_url')
+            .eq('id', 'appConfig')
+            .maybeSingle(),
+          sb
+            .from('referral_bonuses')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(200),
+          sb
+            .from('milestone_claims')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(200),
+        ]);
 
       if (depRes.error) throw depRes.error;
       if (wdRes.error) throw wdRes.error;
       if (coupRes.error) throw coupRes.error;
       if (logRes.error) throw logRes.error;
       if (usrRes.error) throw usrRes.error;
+      if (refBonusRes.error) throw refBonusRes.error;
+      if (milestoneRes.error) throw milestoneRes.error;
 
       res.json({
         deposits: (depRes.data || []).map(mapDeposit),
@@ -1014,6 +1155,8 @@ export function createApiApp(): express.Express {
         coupons: (coupRes.data || []).map(mapCoupon),
         rouletteLogs: (logRes.data || []).map(mapRouletteLog),
         users: (usrRes.data || []).map(mapUser),
+        referralBonuses: (refBonusRes.data || []).map((r) => mapReferralBonus(r)),
+        milestoneClaims: (milestoneRes.data || []).map(mapMilestoneClaim),
         config: mapConfig(cfgRes.data),
       });
     } catch (err) {
