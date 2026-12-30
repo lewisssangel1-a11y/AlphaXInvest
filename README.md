@@ -62,14 +62,16 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 - **Downline Preservation & Auth Scope**: Before deleting the account, `admin_delete_user` sets `referred_by = NULL` on all downline accounts in `public.users` and `public.referral_codes` so innocent downline members remain intact. AlphaXInvest authenticates investors directly against `public.users` (not Supabase `auth.users`), so no separate Auth API deletion is required.
 - **UI**: The Users tab in `/admin2026` includes a confirmation-gated **Delete** action per row showing mobile number, user ID, permanent removal warning, inline server error display inside the modal on failure, immediate row removal, and refreshed summary counts on success.
 
-### 7. Deposit QR Download
-- **Deposit Page Button**: A gold-accented **Download QR Code** button appears directly below the official Deposit QR image only when a live HTTPS `activeDepositQrUrl` is loaded from `/admin2026` (never shown for unavailable/placeholder states).
-- **Blob Download & Mobile Fallback**: Fetches the exact, unaltered QR image via CORS `Blob` download saved as `alphaxinvest-deposit-qr.<ext>` (preserving `.png`, `.jpg`, `.webp`, `.gif`, or `.svg`), showing `Downloading...` → `QR Saved` feedback. If the host blocks cross-origin blob downloads or a restricted mobile browser prevents automatic downloads, it opens the original image in a new tab via a safe anchor link and shows `"Long-press the QR image to save it to your device."` with a direct link.
+### 7. Dual Deposit QR Slots (GCash & Maya) & Download QR Code
+- **Migration (`supabase/migrations/20261229_dual_deposit_qr.sql`)**: Adds independent `gcash_qr_url` and `maya_qr_url` columns to `public.app_config` and automatically preserves any existing live `active_deposit_qr_url` by migrating it into `gcash_qr_url`.
+- **Admin Controls (`/admin2026`)**: Two independent side-by-side QR cards (**GCash QR** and **Maya QR**, stacked on mobile) with live preview, upload/replace to `admin-qr/` via `POST /api/admin/upload-qr` (`kind`: `gcash` / `maya`), direct HTTPS URL save, and remove controls via `PATCH /api/admin/config`. Updating or clearing one slot never overwrites the other.
+- **Public API (`GET /api/config`)**: Returns both live fields (`gcashQrUrl` / `gcash_qr_url` and `mayaQrUrl` / `maya_qr_url`) along with independent community fields.
+- **Deposit Page UI & Download Filenames**: Clean **GCash** / **Maya** toggle tabs display each slot's live QR image (or `"Not yet configured"` when empty—no placeholder images). The gold-accented **Download QR Code** button downloads the exact unaltered image via CORS `Blob` as `alphaxinvest-gcash-qr.<ext>` or `alphaxinvest-maya-qr.<ext>` (preserving `.png`, `.jpg`, `.webp`, `.gif`, or `.svg`), showing `Downloading...` → `QR Saved`, with a safe new-tab + `"Long-press the QR image to save it to your device."` fallback if cross-origin downloads are blocked.
 
 ## Setup Instructions
 1. Open your Supabase project → **SQL Editor**:
    - Fresh setup: paste and run `supabase/schema.sql`.
-   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql`, `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`, `supabase/migrations/20261229_admin_delete_user.sql`, and `supabase/migrations/20261229_milestones_l1_l2_only.sql`.
+   - Existing database upgrade: run `supabase/migrations/20261229_referral_and_milestones.sql`, `supabase/migrations/20261229_withdrawal_fee_and_guards.sql`, `supabase/migrations/20261229_admin_delete_user.sql`, `supabase/migrations/20261229_milestones_l1_l2_only.sql`, and `supabase/migrations/20261229_dual_deposit_qr.sql`.
 2. Add the following environment variables in **Settings → Secrets** (never commit literal keys; see `.env.example`):
    - `SUPABASE_URL`
    - `SUPABASE_PUBLISHABLE_KEY`

@@ -27,6 +27,7 @@ import {
   adminRejectDeposit,
   adminRejectWithdrawal,
   adminSaveCommunityChatLink,
+  adminSaveConfigField,
   adminUploadQrAsset,
   AppConfig,
   CouponRecord,
@@ -93,12 +94,19 @@ export function AdminConsole() {
   const [milestoneClaims, setMilestoneClaims] = useState<MilestoneClaimRecord[]>([]);
   const [config, setConfig] = useState<AppConfig>({
     activeDepositQrUrl: '',
+    gcashQrUrl: '',
+    mayaQrUrl: '',
     communityChatLink: '',
     communityQrUrl: '',
   });
+  const [gcashUrlInput, setGcashUrlInput] = useState('');
+  const [mayaUrlInput, setMayaUrlInput] = useState('');
   const [chatLinkInput, setChatLinkInput] = useState('');
   const [savingChatLink, setSavingChatLink] = useState(false);
-  const [uploadingDepositQr, setUploadingDepositQr] = useState(false);
+  const [savingGcashQr, setSavingGcashQr] = useState(false);
+  const [savingMayaQr, setSavingMayaQr] = useState(false);
+  const [uploadingGcashQr, setUploadingGcashQr] = useState(false);
+  const [uploadingMayaQr, setUploadingMayaQr] = useState(false);
   const [uploadingCommunityQr, setUploadingCommunityQr] = useState(false);
   const [configMsg, setConfigMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -113,7 +121,8 @@ export function AdminConsole() {
   const [queueMsg, setQueueMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [usersMsg, setUsersMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const depositFileRef = useRef<HTMLInputElement | null>(null);
+  const gcashFileRef = useRef<HTMLInputElement | null>(null);
+  const mayaFileRef = useRef<HTMLInputElement | null>(null);
   const communityFileRef = useRef<HTMLInputElement | null>(null);
 
   // Restore isolated admin session cookie without conflicting with user sessions
@@ -154,6 +163,8 @@ export function AdminConsole() {
       setReferralBonuses(data.referralBonuses || []);
       setMilestoneClaims(data.milestoneClaims || []);
       setConfig(data.config);
+      setGcashUrlInput(data.config.gcashQrUrl || '');
+      setMayaUrlInput(data.config.mayaQrUrl || '');
       setChatLinkInput(data.config.communityChatLink);
       setDataError('');
     } catch (err) {
@@ -329,21 +340,26 @@ export function AdminConsole() {
   }
 
   // Resilient Supabase Storage uploads to admin-qr/ wrapped in try/catch/finally
-  async function handleQrUpload(file: File | undefined, kind: 'deposit' | 'community') {
+  async function handleQrUpload(file: File | undefined, kind: 'gcash' | 'maya' | 'community') {
     if (!file) return;
     setConfigMsg(null);
-    if (kind === 'deposit') setUploadingDepositQr(true);
+    if (kind === 'gcash') setUploadingGcashQr(true);
+    else if (kind === 'maya') setUploadingMayaQr(true);
     else setUploadingCommunityQr(true);
 
     try {
       const { config: nextConfig } = await adminUploadQrAsset(file, kind);
       setConfig(nextConfig);
+      if (kind === 'gcash') setGcashUrlInput(nextConfig.gcashQrUrl || '');
+      if (kind === 'maya') setMayaUrlInput(nextConfig.mayaQrUrl || '');
       setConfigMsg({
         type: 'ok',
         text:
-          kind === 'deposit'
-            ? 'Official deposit QR uploaded to admin-qr/ and published.'
-            : 'Community QR uploaded to admin-qr/ and published.',
+          kind === 'gcash'
+            ? 'GCash Deposit QR uploaded to admin-qr/ and published independently.'
+            : kind === 'maya'
+            ? 'Maya Deposit QR uploaded to admin-qr/ and published independently.'
+            : 'Community QR uploaded to admin-qr/ and published independently.',
       });
     } catch (err) {
       setConfigMsg({
@@ -354,13 +370,44 @@ export function AdminConsole() {
             : 'Storage upload failed. Verify the admin-qr bucket exists in Supabase Storage.',
       });
     } finally {
-      if (kind === 'deposit') {
-        setUploadingDepositQr(false);
-        if (depositFileRef.current) depositFileRef.current.value = '';
+      if (kind === 'gcash') {
+        setUploadingGcashQr(false);
+        if (gcashFileRef.current) gcashFileRef.current.value = '';
+      } else if (kind === 'maya') {
+        setUploadingMayaQr(false);
+        if (mayaFileRef.current) mayaFileRef.current.value = '';
       } else {
         setUploadingCommunityQr(false);
         if (communityFileRef.current) communityFileRef.current.value = '';
       }
+    }
+  }
+
+  async function handleSaveDepositQrUrl(slot: 'gcash' | 'maya', rawUrl: string) {
+    setConfigMsg(null);
+    if (slot === 'gcash') setSavingGcashQr(true);
+    else setSavingMayaQr(true);
+
+    try {
+      const field = slot === 'gcash' ? 'gcashQrUrl' : 'mayaQrUrl';
+      const nextConfig = await adminSaveConfigField(field, rawUrl);
+      setConfig(nextConfig);
+      if (slot === 'gcash') setGcashUrlInput(nextConfig.gcashQrUrl || '');
+      else setMayaUrlInput(nextConfig.mayaQrUrl || '');
+      setConfigMsg({
+        type: 'ok',
+        text: rawUrl.trim()
+          ? `${slot === 'gcash' ? 'GCash' : 'Maya'} Deposit QR URL saved independently.`
+          : `${slot === 'gcash' ? 'GCash' : 'Maya'} Deposit QR cleared without affecting other slots.`,
+      });
+    } catch (err) {
+      setConfigMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update Deposit QR slot.',
+      });
+    } finally {
+      if (slot === 'gcash') setSavingGcashQr(false);
+      else setSavingMayaQr(false);
     }
   }
 
@@ -859,95 +906,241 @@ export function AdminConsole() {
               </div>
             )}
 
+            <div>
+              <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                Deposit QR Settings
+              </h3>
+              <p className="text-xs text-[#524c41] mt-1">
+                Configure GCash and Maya deposit QR codes independently. Updating or removing one slot never overwrites the other.
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* GCash QR Slot */}
               <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-4">
-                <div>
-                  <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
-                    Active Deposit QR
-                  </h3>
-                  <p className="text-xs text-[#524c41] mt-1">
-                    Stored independently at <span className="font-mono">admin-qr/</span> and written solely to <span className="font-mono">activeDepositQrUrl</span>.
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="font-display text-2xl font-semibold text-[#1a1814]">
+                      GCash QR
+                    </h4>
+                    <p className="text-xs text-[#524c41] mt-1">
+                      Saved strictly to <span className="font-mono">gcash_qr_url</span>.
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium whitespace-nowrap ${
+                      isSafeHttpUrl(config.gcashQrUrl) ? 'text-[#166534]' : 'text-[#787061]'
+                    }`}
+                  >
+                    {isSafeHttpUrl(config.gcashQrUrl) ? 'Live' : 'Not configured'}
+                  </span>
                 </div>
 
                 <div className="w-52 h-52 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg flex items-center justify-center p-2">
-                  {isSafeHttpUrl(config.activeDepositQrUrl) ? (
+                  {isSafeHttpUrl(config.gcashQrUrl) ? (
                     <img
-                      src={config.activeDepositQrUrl}
-                      alt="Active Deposit QR"
+                      src={config.gcashQrUrl}
+                      alt="GCash Deposit QR"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain rounded"
                     />
                   ) : (
                     <span className="text-xs text-[#787061] text-center px-3">
-                      No deposit QR uploaded
+                      No GCash QR uploaded
                     </span>
                   )}
                 </div>
 
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
-                    ref={depositFileRef}
+                    ref={gcashFileRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
-                    onChange={(e) => void handleQrUpload(e.target.files?.[0], 'deposit')}
+                    onChange={(e) => void handleQrUpload(e.target.files?.[0], 'gcash')}
                   />
                   <button
                     type="button"
-                    disabled={uploadingDepositQr}
-                    onClick={() => depositFileRef.current?.click()}
+                    disabled={uploadingGcashQr || savingGcashQr}
+                    onClick={() => gcashFileRef.current?.click()}
                     className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg disabled:opacity-60"
                   >
                     <Upload className="w-4 h-4" />
-                    {uploadingDepositQr ? 'Uploading...' : 'Upload Deposit QR'}
+                    {uploadingGcashQr
+                      ? 'Uploading...'
+                      : isSafeHttpUrl(config.gcashQrUrl)
+                      ? 'Replace GCash QR'
+                      : 'Upload GCash QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!config.gcashQrUrl || savingGcashQr || uploadingGcashQr}
+                    onClick={() => void handleSaveDepositQrUrl('gcash', '')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-[#fcfbf7] border border-[#e7caca] hover:bg-[#fef2f2] text-[#991b1b] text-xs font-medium rounded-lg disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
                   </button>
                 </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveDepositQrUrl('gcash', gcashUrlInput);
+                  }}
+                  className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#e7e0d0]"
+                >
+                  <input
+                    type="url"
+                    placeholder="https://... (direct GCash QR image URL)"
+                    value={gcashUrlInput}
+                    onChange={(e) => setGcashUrlInput(e.target.value)}
+                    className="flex-1 px-3 py-2 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg text-xs font-mono text-[#1a1814] focus:bg-white focus:border-[#c29523]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingGcashQr || uploadingGcashQr}
+                    className="px-4 py-2 bg-[#fcfbf7] border border-[#e7e0d0] hover:bg-[#f5efe0] text-[#1a1814] text-xs font-medium rounded-lg whitespace-nowrap disabled:opacity-60"
+                  >
+                    {savingGcashQr ? 'Saving...' : 'Save URL'}
+                  </button>
+                </form>
               </div>
 
+              {/* Maya QR Slot */}
               <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-4">
-                <div>
-                  <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
-                    Community QR
-                  </h3>
-                  <p className="text-xs text-[#524c41] mt-1">
-                    Stored independently at <span className="font-mono">admin-qr/</span> and written solely to <span className="font-mono">communityQrUrl</span>.
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="font-display text-2xl font-semibold text-[#1a1814]">
+                      Maya QR
+                    </h4>
+                    <p className="text-xs text-[#524c41] mt-1">
+                      Saved strictly to <span className="font-mono">maya_qr_url</span>.
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium whitespace-nowrap ${
+                      isSafeHttpUrl(config.mayaQrUrl) ? 'text-[#166534]' : 'text-[#787061]'
+                    }`}
+                  >
+                    {isSafeHttpUrl(config.mayaQrUrl) ? 'Live' : 'Not configured'}
+                  </span>
                 </div>
 
                 <div className="w-52 h-52 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg flex items-center justify-center p-2">
-                  {isSafeHttpUrl(config.communityQrUrl) ? (
+                  {isSafeHttpUrl(config.mayaQrUrl) ? (
                     <img
-                      src={config.communityQrUrl}
-                      alt="Community QR"
+                      src={config.mayaQrUrl}
+                      alt="Maya Deposit QR"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain rounded"
                     />
                   ) : (
                     <span className="text-xs text-[#787061] text-center px-3">
-                      No community QR uploaded
+                      No Maya QR uploaded
                     </span>
                   )}
                 </div>
 
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
-                    ref={communityFileRef}
+                    ref={mayaFileRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
-                    onChange={(e) => void handleQrUpload(e.target.files?.[0], 'community')}
+                    onChange={(e) => void handleQrUpload(e.target.files?.[0], 'maya')}
                   />
                   <button
                     type="button"
-                    disabled={uploadingCommunityQr}
-                    onClick={() => communityFileRef.current?.click()}
+                    disabled={uploadingMayaQr || savingMayaQr}
+                    onClick={() => mayaFileRef.current?.click()}
                     className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg disabled:opacity-60"
                   >
                     <Upload className="w-4 h-4" />
-                    {uploadingCommunityQr ? 'Uploading...' : 'Upload Community QR'}
+                    {uploadingMayaQr
+                      ? 'Uploading...'
+                      : isSafeHttpUrl(config.mayaQrUrl)
+                      ? 'Replace Maya QR'
+                      : 'Upload Maya QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!config.mayaQrUrl || savingMayaQr || uploadingMayaQr}
+                    onClick={() => void handleSaveDepositQrUrl('maya', '')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-[#fcfbf7] border border-[#e7caca] hover:bg-[#fef2f2] text-[#991b1b] text-xs font-medium rounded-lg disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
                   </button>
                 </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveDepositQrUrl('maya', mayaUrlInput);
+                  }}
+                  className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#e7e0d0]"
+                >
+                  <input
+                    type="url"
+                    placeholder="https://... (direct Maya QR image URL)"
+                    value={mayaUrlInput}
+                    onChange={(e) => setMayaUrlInput(e.target.value)}
+                    className="flex-1 px-3 py-2 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg text-xs font-mono text-[#1a1814] focus:bg-white focus:border-[#c29523]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingMayaQr || uploadingMayaQr}
+                    className="px-4 py-2 bg-[#fcfbf7] border border-[#e7e0d0] hover:bg-[#f5efe0] text-[#1a1814] text-xs font-medium rounded-lg whitespace-nowrap disabled:opacity-60"
+                  >
+                    {savingMayaQr ? 'Saving...' : 'Save URL'}
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#e7e0d0] rounded-xl p-6 space-y-4">
+              <div>
+                <h3 className="font-display text-2xl font-semibold text-[#1a1814]">
+                  Community QR
+                </h3>
+                <p className="text-xs text-[#524c41] mt-1">
+                  Stored independently at <span className="font-mono">admin-qr/</span> and written solely to <span className="font-mono">communityQrUrl</span>.
+                </p>
+              </div>
+
+              <div className="w-52 h-52 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg flex items-center justify-center p-2">
+                {isSafeHttpUrl(config.communityQrUrl) ? (
+                  <img
+                    src={config.communityQrUrl}
+                    alt="Community QR"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain rounded"
+                  />
+                ) : (
+                  <span className="text-xs text-[#787061] text-center px-3">
+                    No community QR uploaded
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <input
+                  ref={communityFileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void handleQrUpload(e.target.files?.[0], 'community')}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingCommunityQr}
+                  onClick={() => communityFileRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg disabled:opacity-60"
+                >
+                  <Upload className="w-4 h-4" />
+                  {uploadingCommunityQr ? 'Uploading...' : 'Upload Community QR'}
+                </button>
               </div>
             </div>
 

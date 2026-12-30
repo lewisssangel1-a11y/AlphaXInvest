@@ -78,13 +78,17 @@ CREATE TABLE IF NOT EXISTS public.coupons (
 CREATE TABLE IF NOT EXISTS public.app_config (
   id TEXT PRIMARY KEY CHECK (id = 'appConfig'),
   active_deposit_qr_url TEXT NOT NULL DEFAULT '',
+  gcash_qr_url TEXT NOT NULL DEFAULT '',
+  maya_qr_url TEXT NOT NULL DEFAULT '',
   community_chat_link TEXT NOT NULL DEFAULT '',
   community_qr_url TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-INSERT INTO public.app_config (id, active_deposit_qr_url, community_chat_link, community_qr_url)
-VALUES ('appConfig', '', '', '')
+INSERT INTO public.app_config (
+  id, active_deposit_qr_url, gcash_qr_url, maya_qr_url, community_chat_link, community_qr_url
+)
+VALUES ('appConfig', '', '', '', '', '')
 ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.roulette_logs (

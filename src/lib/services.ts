@@ -66,6 +66,8 @@ export interface CouponRecord {
 
 export interface AppConfig {
   activeDepositQrUrl: string;
+  gcashQrUrl: string;
+  mayaQrUrl: string;
   communityChatLink: string;
   communityQrUrl: string;
 }
@@ -458,7 +460,7 @@ export async function adminDeleteUser(userId: string): Promise<DeleteUserResult>
 
 export async function adminUploadQrAsset(
   file: File,
-  kind: 'deposit' | 'community'
+  kind: 'gcash' | 'maya' | 'community'
 ): Promise<{ url: string; config: AppConfig }> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Only image files are allowed for QR uploads.');
@@ -475,14 +477,21 @@ export async function adminUploadQrAsset(
   });
 }
 
-export async function adminSaveCommunityChatLink(link: string): Promise<AppConfig> {
-  const trimmed = link.trim();
+export async function adminSaveConfigField(
+  field: 'gcashQrUrl' | 'mayaQrUrl' | 'communityQrUrl' | 'communityChatLink',
+  value: string
+): Promise<AppConfig> {
+  const trimmed = value.trim();
   if (trimmed && !trimmed.startsWith('https://')) {
-    throw new Error('Community chat link must start with https://');
+    throw new Error('URL must start with https://');
   }
   const data = await apiJson<{ config: AppConfig }>('/api/admin/config', {
     method: 'PATCH',
-    body: JSON.stringify({ field: 'communityChatLink', value: trimmed }),
+    body: JSON.stringify({ field, value: trimmed }),
   });
   return data.config;
+}
+
+export async function adminSaveCommunityChatLink(link: string): Promise<AppConfig> {
+  return adminSaveConfigField('communityChatLink', link);
 }

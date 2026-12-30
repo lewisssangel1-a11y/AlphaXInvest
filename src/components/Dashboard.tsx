@@ -126,6 +126,8 @@ export function Dashboard({
   const [milestoneMsg, setMilestoneMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [config, setConfig] = useState<AppConfig>({
     activeDepositQrUrl: '',
+    gcashQrUrl: '',
+    mayaQrUrl: '',
     communityChatLink: '',
     communityQrUrl: '',
   });
@@ -134,7 +136,11 @@ export function Dashboard({
   const [dataError, setDataError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
-  const [depositQrFailed, setDepositQrFailed] = useState(false);
+  const [depositQrSlot, setDepositQrSlot] = useState<'gcash' | 'maya'>('gcash');
+  const [depositQrFailed, setDepositQrFailed] = useState<{ gcash: boolean; maya: boolean }>({
+    gcash: false,
+    maya: false,
+  });
 
   // Plans state
   const [pendingTier, setPendingTier] = useState<InvestmentTier | null>(null);
@@ -146,9 +152,10 @@ export function Dashboard({
   const [referenceNumber, setReferenceNumber] = useState('');
   const [depositBusy, setDepositBusy] = useState(false);
   const [depositMsg, setDepositMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [qrDownloadStatus, setQrDownloadStatus] = useState<
-    'idle' | 'downloading' | 'saved' | 'fallback'
-  >('idle');
+  const [qrDownloadStatus, setQrDownloadStatus] = useState<{
+    gcash: 'idle' | 'downloading' | 'saved' | 'fallback';
+    maya: 'idle' | 'downloading' | 'saved' | 'fallback';
+  }>({ gcash: 'idle', maya: 'idle' });
 
   // Withdraw state
   const [payoutMethod, setPayoutMethod] = useState<'GCash' | 'Maya'>(
@@ -188,7 +195,7 @@ export function Dashboard({
       setWithdrawals(payload.withdrawals);
       setRouletteLogs(payload.rouletteLogs);
       setConfig(payload.config);
-      setDepositQrFailed(false);
+      setDepositQrFailed({ gcash: false, maya: false });
       setDataError('');
       if (payload.settlement.cyclesSettled > 0) {
         setSettlementNotice(payload.settlement);
@@ -440,13 +447,17 @@ export function Dashboard({
     onSignedOut();
   }
 
-  const hasDepositQr = isSafeHttpUrl(config.activeDepositQrUrl) && !depositQrFailed;
+  const activeSlotLabel = depositQrSlot === 'gcash' ? 'GCash' : 'Maya';
+  const activeSlotUrl = depositQrSlot === 'gcash' ? config.gcashQrUrl : config.mayaQrUrl;
+  const activeSlotHasQr =
+    isSafeHttpUrl(activeSlotUrl) && !depositQrFailed[depositQrSlot];
+  const activeSlotDownloadStatus = qrDownloadStatus[depositQrSlot];
 
-  async function handleDownloadDepositQr() {
-    const url = config.activeDepositQrUrl;
-    if (!isSafeHttpUrl(url) || qrDownloadStatus === 'downloading') return;
+  async function handleDownloadDepositQr(slot: 'gcash' | 'maya') {
+    const url = slot === 'gcash' ? config.gcashQrUrl : config.mayaQrUrl;
+    if (!isSafeHttpUrl(url) || qrDownloadStatus[slot] === 'downloading') return;
 
-    setQrDownloadStatus('downloading');
+    setQrDownloadStatus((prev) => ({ ...prev, [slot]: 'downloading' }));
     const getExt = (mime: string, rawUrl: string): string => {
       const m = mime.toLowerCase();
       if (m.includes('png')) return 'png';
@@ -471,7 +482,7 @@ export function Dashboard({
       if (!blob.type.startsWith('image/')) throw new Error('Invalid image response');
 
       const ext = getExt(blob.type || response.headers.get('content-type') || '', url);
-      const filename = `alphaxinvest-deposit-qr.${ext}`;
+      const filename = `alphaxinvest-${slot}-qr.${ext}`;
       const objectUrl = URL.createObjectURL(blob);
 
       const link = document.createElement('a');
@@ -483,9 +494,11 @@ export function Dashboard({
       document.body.removeChild(link);
 
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-      setQrDownloadStatus('saved');
+      setQrDownloadStatus((prev) => ({ ...prev, [slot]: 'saved' }));
       window.setTimeout(() => {
-        setQrDownloadStatus((curr) => (curr === 'saved' ? 'idle' : curr));
+        setQrDownloadStatus((prev) =>
+          prev[slot] === 'saved' ? { ...prev, [slot]: 'idle' } : prev
+        );
       }, 3000);
     } catch {
       // Cross-origin or restricted mobile webview fallback: open original QR image safely via anchor
@@ -496,7 +509,7 @@ export function Dashboard({
       document.body.appendChild(fallbackLink);
       fallbackLink.click();
       document.body.removeChild(fallbackLink);
-      setQrDownloadStatus('fallback');
+      setQrDownloadStatus((prev) => ({ ...prev, [slot]: 'fallback' }));
     }
   }
 
@@ -940,37 +953,69 @@ export function Dashboard({
                   <p className="text-xs font-medium text-[#8c670d] mb-3">
                     Official Deposit QR
                   </p>
-                  {hasDepositQr ? (
+
+                  {/* GCash / Maya Toggle Tabs */}
+                  <div
+                    role="tablist"
+                    aria-label="Deposit QR payment method"
+                    className="w-full max-w-60 grid grid-cols-2 gap-1 p-1 bg-[#f5efe0] rounded-lg mb-4"
+                  >
+                    {(
+                      [
+                        { id: 'gcash' as const, label: 'GCash' },
+                        { id: 'maya' as const, label: 'Maya' },
+                      ]
+                    ).map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={depositQrSlot === slot.id}
+                        onClick={() => setDepositQrSlot(slot.id)}
+                        className={`py-2 text-xs font-semibold rounded-md transition-colors ${
+                          depositQrSlot === slot.id
+                            ? 'bg-white text-[#1a1814] shadow-sm'
+                            : 'text-[#524c41] hover:text-[#1a1814]'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {activeSlotHasQr ? (
                     <div className="flex flex-col items-center w-60 space-y-3">
                       <img
-                        src={config.activeDepositQrUrl}
-                        alt="Official AlphaXInvest Deposit QR Code"
+                        src={activeSlotUrl}
+                        alt={`Official AlphaXInvest ${activeSlotLabel} Deposit QR Code`}
                         referrerPolicy="no-referrer"
-                        onError={() => setDepositQrFailed(true)}
+                        onError={() =>
+                          setDepositQrFailed((prev) => ({ ...prev, [depositQrSlot]: true }))
+                        }
                         className="w-60 h-60 object-contain rounded-lg border border-[#e7e0d0] bg-[#fcfbf7] p-2"
                       />
                       <button
                         type="button"
-                        onClick={handleDownloadDepositQr}
-                        disabled={qrDownloadStatus === 'downloading'}
+                        onClick={() => void handleDownloadDepositQr(depositQrSlot)}
+                        disabled={activeSlotDownloadStatus === 'downloading'}
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60"
                       >
-                        {qrDownloadStatus === 'saved' ? (
+                        {activeSlotDownloadStatus === 'saved' ? (
                           <Check className="w-4 h-4 shrink-0" />
                         ) : (
                           <Download className="w-4 h-4 shrink-0" />
                         )}
-                        {qrDownloadStatus === 'downloading'
+                        {activeSlotDownloadStatus === 'downloading'
                           ? 'Downloading...'
-                          : qrDownloadStatus === 'saved'
+                          : activeSlotDownloadStatus === 'saved'
                           ? 'QR Saved'
                           : 'Download QR Code'}
                       </button>
-                      {qrDownloadStatus === 'fallback' && (
+                      {activeSlotDownloadStatus === 'fallback' && (
                         <p className="text-[11px] text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2 leading-relaxed w-full">
                           Long-press the QR image to save it to your device.{' '}
                           <a
-                            href={config.activeDepositQrUrl}
+                            href={activeSlotUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="underline font-medium text-[#8c670d] hover:text-[#735309]"
@@ -984,15 +1029,15 @@ export function Dashboard({
                     <div className="w-60 h-60 rounded-lg border border-[#e7e0d0] bg-[#fcfbf7] flex flex-col items-center justify-center px-4">
                       <QrCode className="w-10 h-10 text-[#c29523] mb-2" />
                       <p className="text-xs font-medium text-[#524c41]">
-                        Deposit QR Unavailable
+                        {activeSlotLabel}: Not yet configured
                       </p>
                       <p className="text-xs text-[#787061] mt-1">
-                        Wait for an administrator to publish the active deposit QR code before sending funds.
+                        Wait for an administrator to publish the official {activeSlotLabel} deposit QR code before sending funds.
                       </p>
                     </div>
                   )}
                   <ol className="mt-5 text-left text-xs text-[#524c41] space-y-1.5 list-decimal list-inside w-full">
-                    <li>Scan or download the QR code for your GCash, Maya, or banking app.</li>
+                    <li>Select GCash or Maya and scan or download the QR code.</li>
                     <li>Send your exact deposit amount (minimum ₱50).</li>
                     <li>Copy the official transaction reference number.</li>
                     <li>Submit the form—no screenshot upload required.</li>

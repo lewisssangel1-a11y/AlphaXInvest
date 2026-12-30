@@ -386,9 +386,55 @@ function mapMilestoneClaim(row: Record<string, unknown>) {
   };
 }
 
+const CONFIG_SELECT_FIELDS =
+  'active_deposit_qr_url, gcash_qr_url, maya_qr_url, community_chat_link, community_qr_url';
+const CONFIG_SELECT_LEGACY =
+  'active_deposit_qr_url, community_chat_link, community_qr_url';
+
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === '42703' ||
+    e.code === 'PGRST204' ||
+    Boolean(e.message && /gcash_qr_url|maya_qr_url/.test(e.message))
+  );
+}
+
+async function fetchAppConfigRow(sb: SupabaseClient): Promise<Record<string, unknown> | null> {
+  const { data, error } = await sb
+    .from('app_config')
+    .select(CONFIG_SELECT_FIELDS)
+    .eq('id', 'appConfig')
+    .maybeSingle();
+  if (!error) return (data as Record<string, unknown> | null) ?? null;
+  if (!isMissingColumnError(error)) throw error;
+
+  const { data: legacy, error: legacyErr } = await sb
+    .from('app_config')
+    .select(CONFIG_SELECT_LEGACY)
+    .eq('id', 'appConfig')
+    .maybeSingle();
+  if (legacyErr) throw legacyErr;
+  return (legacy as Record<string, unknown> | null) ?? null;
+}
+
 function mapConfig(row: Record<string, unknown> | null) {
+  const legacyDeposit =
+    typeof row?.active_deposit_qr_url === 'string' ? row.active_deposit_qr_url : '';
+  const hasGcashColumn = row != null && Object.prototype.hasOwnProperty.call(row, 'gcash_qr_url');
+  const gcashQrUrl = hasGcashColumn
+    ? typeof row?.gcash_qr_url === 'string'
+      ? row.gcash_qr_url
+      : ''
+    : legacyDeposit;
+  const mayaQrUrl = typeof row?.maya_qr_url === 'string' ? row.maya_qr_url : '';
   return {
-    activeDepositQrUrl: typeof row?.active_deposit_qr_url === 'string' ? row.active_deposit_qr_url : '',
+    activeDepositQrUrl: legacyDeposit,
+    gcashQrUrl,
+    mayaQrUrl,
+    gcash_qr_url: gcashQrUrl,
+    maya_qr_url: mayaQrUrl,
     communityChatLink: typeof row?.community_chat_link === 'string' ? row.community_chat_link : '',
     communityQrUrl: typeof row?.community_qr_url === 'string' ? row.community_qr_url : '',
   };
@@ -417,20 +463,15 @@ export function createApiApp(): express.Express {
   app.get('/api/config', async (_req, res) => {
     try {
       const sb = getSupabase();
-      const { data, error } = await sb
-        .from('app_config')
-        .select('active_deposit_qr_url, community_chat_link, community_qr_url')
-        .eq('id', 'appConfig')
-        .maybeSingle();
-      if (error) throw error;
+      const data = await fetchAppConfigRow(sb);
       res.json(mapConfig(data));
     } catch (err) {
       if (err instanceof Error && err.message === 'SUPABASE_NOT_CONFIGURED') {
-        res.json({ activeDepositQrUrl: '', communityChatLink: '', communityQrUrl: '' });
+        res.json(mapConfig(null));
         return;
       }
       console.error('Config read error:', err);
-      res.json({ activeDepositQrUrl: '', communityChatLink: '', communityQrUrl: '' });
+      res.json(mapConfig(null));
     }
   });
 
@@ -671,11 +712,7 @@ export function createApiApp(): express.Express {
           .eq('user_id', userId)
           .order('created_at', { ascending: false })
           .limit(40),
-        sb
-          .from('app_config')
-          .select('active_deposit_qr_url, community_chat_link, community_qr_url')
-          .eq('id', 'appConfig')
-          .maybeSingle(),
+        fetchAppConfigRow(sb),
       ]);
 
       if (userRes.error) throw userRes.error;
@@ -690,7 +727,7 @@ export function createApiApp(): express.Express {
         deposits: (depRes.data || []).map(mapDeposit),
         withdrawals: (wdRes.data || []).map(mapWithdrawal),
         rouletteLogs: (logRes.data || []).map(mapRouletteLog),
-        config: mapConfig(cfgRes.data),
+        config: mapConfig(cfgRes),
         settlement,
       });
     } catch (err) {
@@ -1418,11 +1455,7 @@ export function createApiApp(): express.Express {
             )
             .order('created_at', { ascending: false })
             .limit(200),
-          sb
-            .from('app_config')
-            .select('active_deposit_qr_url, community_chat_link, community_qr_url')
-            .eq('id', 'appConfig')
-            .maybeSingle(),
+          fetchAppConfigRow(sb),
           sb
             .from('referral_bonuses')
             .select('*')
@@ -1451,7 +1484,7 @@ export function createApiApp(): express.Express {
         users: (usrRes.data || []).map(mapUser),
         referralBonuses: (refBonusRes.data || []).map((r) => mapReferralBonus(r)),
         milestoneClaims: (milestoneRes.data || []).map(mapMilestoneClaim),
-        config: mapConfig(cfgRes.data),
+        config: mapConfig(cfgRes),
       });
     } catch (err) {
       handleServerError(res, err, 'Unable to load admin queues from Supabase.');
@@ -1704,12 +1737,24 @@ export function createApiApp(): express.Express {
       const field = typeof req.body?.field === 'string' ? req.body.field : '';
       const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
 
-      if (value && !value.startsWith('https://')) {
-        res.status(400).json({ error: 'URL must begin with https://' });
-        return;
+      if (value) {
+        let isValidHttps = false;
+        try {
+          isValidHttps = new URL(value).protocol === 'https:';
+        } catch {
+          isValidHttps = false;
+        }
+        if (!isValidHttps) {
+          res.status(400).json({ error: 'URL must be a valid https:// address.' });
+          return;
+        }
       }
 
       const columnMap: Record<string, string> = {
+        gcashQrUrl: 'gcash_qr_url',
+        gcash_qr_url: 'gcash_qr_url',
+        mayaQrUrl: 'maya_qr_url',
+        maya_qr_url: 'maya_qr_url',
         activeDepositQrUrl: 'active_deposit_qr_url',
         communityQrUrl: 'community_qr_url',
         communityChatLink: 'community_chat_link',
@@ -1724,11 +1769,20 @@ export function createApiApp(): express.Express {
         .from('app_config')
         .update({ [column]: value, updated_at: new Date().toISOString() })
         .eq('id', 'appConfig')
-        .select('active_deposit_qr_url, community_chat_link, community_qr_url')
+        .select(CONFIG_SELECT_FIELDS)
         .single();
-      if (error) throw error;
+      if (error) {
+        if (isMissingColumnError(error)) {
+          res.status(500).json({
+            error:
+              'Database columns gcash_qr_url / maya_qr_url are missing. Run supabase/migrations/20261229_dual_deposit_qr.sql in Supabase SQL Editor.',
+          });
+          return;
+        }
+        throw error;
+      }
 
-      res.json({ ok: true, config: mapConfig(data) });
+      res.json({ ok: true, config: mapConfig(data as Record<string, unknown>) });
     } catch (err) {
       handleServerError(res, err, 'Unable to update configuration.');
     }
@@ -1741,9 +1795,16 @@ export function createApiApp(): express.Express {
     async (req, res) => {
       try {
         const sb = getSupabase();
-        const kind = req.body?.kind === 'community' ? 'community' : req.body?.kind === 'deposit' ? 'deposit' : '';
-        if (!kind) {
-          res.status(400).json({ error: 'Specify deposit or community QR type.' });
+        const rawKind = typeof req.body?.kind === 'string' ? req.body.kind.trim().toLowerCase() : '';
+        const kindMap: Record<string, { prefix: string; column: string }> = {
+          gcash: { prefix: 'gcash', column: 'gcash_qr_url' },
+          deposit: { prefix: 'gcash', column: 'gcash_qr_url' },
+          maya: { prefix: 'maya', column: 'maya_qr_url' },
+          community: { prefix: 'community', column: 'community_qr_url' },
+        };
+        const target = kindMap[rawKind];
+        if (!target) {
+          res.status(400).json({ error: 'Specify gcash, maya, or community QR type.' });
           return;
         }
         const file = req.file;
@@ -1751,14 +1812,23 @@ export function createApiApp(): express.Express {
           res.status(400).json({ error: 'Select an image file to upload.' });
           return;
         }
-        if (!file.mimetype.startsWith('image/')) {
-          res.status(400).json({ error: 'Only image files are allowed.' });
+        const allowedMimes: Record<string, string> = {
+          'image/png': 'png',
+          'image/jpeg': 'jpg',
+          'image/webp': 'webp',
+          'image/gif': 'gif',
+        };
+        const mappedExt = allowedMimes[file.mimetype.toLowerCase()];
+        if (!mappedExt) {
+          res.status(400).json({ error: 'Only PNG, JPG, WEBP, or GIF images are allowed.' });
           return;
         }
 
         const safeExt =
-          path.extname(file.originalname).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'png';
-        const objectPath = `${kind}-${Date.now()}.${safeExt}`;
+          mappedExt ||
+          path.extname(file.originalname).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() ||
+          'png';
+        const objectPath = `${target.prefix}-${Date.now()}.${safeExt}`;
 
         const { error: uploadErr } = await sb.storage
           .from('admin-qr')
@@ -1770,17 +1840,25 @@ export function createApiApp(): express.Express {
 
         const { data: pubData } = sb.storage.from('admin-qr').getPublicUrl(objectPath);
         const publicUrl = pubData.publicUrl;
-        const column = kind === 'deposit' ? 'active_deposit_qr_url' : 'community_qr_url';
 
         const { data: cfgData, error: cfgErr } = await sb
           .from('app_config')
-          .update({ [column]: publicUrl, updated_at: new Date().toISOString() })
+          .update({ [target.column]: publicUrl, updated_at: new Date().toISOString() })
           .eq('id', 'appConfig')
-          .select('active_deposit_qr_url, community_chat_link, community_qr_url')
+          .select(CONFIG_SELECT_FIELDS)
           .single();
-        if (cfgErr) throw cfgErr;
+        if (cfgErr) {
+          if (isMissingColumnError(cfgErr)) {
+            res.status(500).json({
+              error:
+                'Database columns gcash_qr_url / maya_qr_url are missing. Run supabase/migrations/20261229_dual_deposit_qr.sql in Supabase SQL Editor.',
+            });
+            return;
+          }
+          throw cfgErr;
+        }
 
-        res.json({ ok: true, url: publicUrl, config: mapConfig(cfgData) });
+        res.json({ ok: true, url: publicUrl, config: mapConfig(cfgData as Record<string, unknown>) });
       } catch (err) {
         handleServerError(res, err, 'Storage upload failed. Ensure the admin-qr bucket exists in Supabase.');
       }
