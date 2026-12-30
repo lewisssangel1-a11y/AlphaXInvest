@@ -62,6 +62,10 @@ The unlisted `/admin2026` route (and `/admin2026/*`) loads directly with no publ
 - **Downline Preservation & Auth Scope**: Before deleting the account, `admin_delete_user` sets `referred_by = NULL` on all downline accounts in `public.users` and `public.referral_codes` so innocent downline members remain intact. AlphaXInvest authenticates investors directly against `public.users` (not Supabase `auth.users`), so no separate Auth API deletion is required.
 - **UI**: The Users tab in `/admin2026` includes a confirmation-gated **Delete** action per row showing mobile number, user ID, permanent removal warning, inline server error display inside the modal on failure, immediate row removal, and refreshed summary counts on success.
 
+### 7. Deposit QR Download
+- **Deposit Page Button**: A gold-accented **Download QR Code** button appears directly below the official Deposit QR image only when a live HTTPS `activeDepositQrUrl` is loaded from `/admin2026` (never shown for unavailable/placeholder states).
+- **Blob Download & Mobile Fallback**: Fetches the exact, unaltered QR image via CORS `Blob` download saved as `alphaxinvest-deposit-qr.<ext>` (preserving `.png`, `.jpg`, `.webp`, `.gif`, or `.svg`), showing `Downloading...` → `QR Saved` feedback. If the host blocks cross-origin blob downloads or a restricted mobile browser prevents automatic downloads, it opens the original image in a new tab via a safe anchor link and shows `"Long-press the QR image to save it to your device."` with a direct link.
+
 ## Setup Instructions
 1. Open your Supabase project → **SQL Editor**:
    - Fresh setup: paste and run `supabase/schema.sql`.

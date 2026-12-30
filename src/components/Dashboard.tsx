@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Dices,
+  Download,
   Layers,
   LayoutDashboard,
   Lock,
@@ -145,6 +146,9 @@ export function Dashboard({
   const [referenceNumber, setReferenceNumber] = useState('');
   const [depositBusy, setDepositBusy] = useState(false);
   const [depositMsg, setDepositMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [qrDownloadStatus, setQrDownloadStatus] = useState<
+    'idle' | 'downloading' | 'saved' | 'fallback'
+  >('idle');
 
   // Withdraw state
   const [payoutMethod, setPayoutMethod] = useState<'GCash' | 'Maya'>(
@@ -437,6 +441,64 @@ export function Dashboard({
   }
 
   const hasDepositQr = isSafeHttpUrl(config.activeDepositQrUrl) && !depositQrFailed;
+
+  async function handleDownloadDepositQr() {
+    const url = config.activeDepositQrUrl;
+    if (!isSafeHttpUrl(url) || qrDownloadStatus === 'downloading') return;
+
+    setQrDownloadStatus('downloading');
+    const getExt = (mime: string, rawUrl: string): string => {
+      const m = mime.toLowerCase();
+      if (m.includes('png')) return 'png';
+      if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+      if (m.includes('webp')) return 'webp';
+      if (m.includes('gif')) return 'gif';
+      if (m.includes('svg')) return 'svg';
+      try {
+        const pathname = new URL(rawUrl).pathname.toLowerCase();
+        const match = pathname.match(/\.(png|jpe?g|webp|gif|svg)$/);
+        if (match) return match[1] === 'jpeg' ? 'jpg' : match[1];
+      } catch {
+        // ignore URL parse error and default to png
+      }
+      return 'png';
+    };
+
+    try {
+      const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/')) throw new Error('Invalid image response');
+
+      const ext = getExt(blob.type || response.headers.get('content-type') || '', url);
+      const filename = `alphaxinvest-deposit-qr.${ext}`;
+      const objectUrl = URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      setQrDownloadStatus('saved');
+      window.setTimeout(() => {
+        setQrDownloadStatus((curr) => (curr === 'saved' ? 'idle' : curr));
+      }, 3000);
+    } catch {
+      // Cross-origin or restricted mobile webview fallback: open original QR image safely via anchor
+      const fallbackLink = document.createElement('a');
+      fallbackLink.href = url;
+      fallbackLink.target = '_blank';
+      fallbackLink.rel = 'noopener noreferrer';
+      document.body.appendChild(fallbackLink);
+      fallbackLink.click();
+      document.body.removeChild(fallbackLink);
+      setQrDownloadStatus('fallback');
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[#faf8f3] flex flex-col lg:flex-row">
@@ -879,13 +941,45 @@ export function Dashboard({
                     Official Deposit QR
                   </p>
                   {hasDepositQr ? (
-                    <img
-                      src={config.activeDepositQrUrl}
-                      alt="Official AlphaXInvest Deposit QR Code"
-                      referrerPolicy="no-referrer"
-                      onError={() => setDepositQrFailed(true)}
-                      className="w-60 h-60 object-contain rounded-lg border border-[#e7e0d0] bg-[#fcfbf7] p-2"
-                    />
+                    <div className="flex flex-col items-center w-60 space-y-3">
+                      <img
+                        src={config.activeDepositQrUrl}
+                        alt="Official AlphaXInvest Deposit QR Code"
+                        referrerPolicy="no-referrer"
+                        onError={() => setDepositQrFailed(true)}
+                        className="w-60 h-60 object-contain rounded-lg border border-[#e7e0d0] bg-[#fcfbf7] p-2"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleDownloadDepositQr}
+                        disabled={qrDownloadStatus === 'downloading'}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-60"
+                      >
+                        {qrDownloadStatus === 'saved' ? (
+                          <Check className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Download className="w-4 h-4 shrink-0" />
+                        )}
+                        {qrDownloadStatus === 'downloading'
+                          ? 'Downloading...'
+                          : qrDownloadStatus === 'saved'
+                          ? 'QR Saved'
+                          : 'Download QR Code'}
+                      </button>
+                      {qrDownloadStatus === 'fallback' && (
+                        <p className="text-[11px] text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2 leading-relaxed w-full">
+                          Long-press the QR image to save it to your device.{' '}
+                          <a
+                            href={config.activeDepositQrUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline font-medium text-[#8c670d] hover:text-[#735309]"
+                          >
+                            Open QR image
+                          </a>
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <div className="w-60 h-60 rounded-lg border border-[#e7e0d0] bg-[#fcfbf7] flex flex-col items-center justify-center px-4">
                       <QrCode className="w-10 h-10 text-[#c29523] mb-2" />
@@ -898,7 +992,7 @@ export function Dashboard({
                     </div>
                   )}
                   <ol className="mt-5 text-left text-xs text-[#524c41] space-y-1.5 list-decimal list-inside w-full">
-                    <li>Scan the QR code in your GCash, Maya, or banking app.</li>
+                    <li>Scan or download the QR code for your GCash, Maya, or banking app.</li>
                     <li>Send your exact deposit amount (minimum ₱50).</li>
                     <li>Copy the official transaction reference number.</li>
                     <li>Submit the form—no screenshot upload required.</li>
