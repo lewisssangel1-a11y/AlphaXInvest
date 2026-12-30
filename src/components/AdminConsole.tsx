@@ -15,6 +15,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import { formatPhp, formatShortDate, isSafeHttpUrl } from '../lib/constants';
 import {
@@ -81,6 +82,7 @@ export function AdminConsole() {
   // Console state
   const [tab, setTab] = useState<AdminTab>('deposits');
   const [searchQuery, setSearchQuery] = useState('');
+  const [userSearchQuery, setUserSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dataError, setDataError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -220,6 +222,20 @@ export function AdminConsole() {
       );
     });
   }, [withdrawals, searchQuery, statusFilter, userMobileMap]);
+
+  const filteredUsers = useMemo(() => {
+    const trimmed = userSearchQuery.trim();
+    if (!trimmed) return users;
+    const normalizedRefQuery = trimmed.toLowerCase();
+    const normalizedMobileQuery = trimmed.replace(/[\s-]+/g, '').toLowerCase();
+    return users.filter((u) => {
+      const mobileMatch =
+        normalizedMobileQuery.length > 0 &&
+        u.mobileNumber.replace(/[\s-]+/g, '').toLowerCase().includes(normalizedMobileQuery);
+      const referralMatch = u.referralCode.trim().toLowerCase().includes(normalizedRefQuery);
+      return mobileMatch || referralMatch;
+    });
+  }, [users, userSearchQuery]);
 
   const rouletteTotals = useMemo(() => {
     return rouletteLogs.reduce(
@@ -1558,11 +1574,36 @@ export function AdminConsole() {
             )}
 
             <div className="bg-white border border-[#e7e0d0] rounded-xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#e7e0d0] flex items-center justify-between">
+              <div className="px-6 py-4 border-b border-[#e7e0d0] flex items-center justify-between gap-4">
                 <h3 className="text-sm font-semibold text-[#1a1814]">Registered Users</h3>
-                <span className="text-xs text-[#787061] tabular-nums">
-                  {users.length} account{users.length === 1 ? '' : 's'}
+                <span className="text-xs text-[#787061] tabular-nums whitespace-nowrap">
+                  {userSearchQuery.trim()
+                    ? `${filteredUsers.length} of ${users.length} account${users.length === 1 ? '' : 's'}`
+                    : `${users.length} account${users.length === 1 ? '' : 's'}`}
                 </span>
+              </div>
+              <div className="px-6 py-3 bg-[#fcfbf7] border-b border-[#e7e0d0]">
+                <div className="relative w-full sm:max-w-sm">
+                  <Search className="w-4 h-4 text-[#787061] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={userSearchQuery}
+                    onChange={(e) => setUserSearchQuery(e.target.value)}
+                    placeholder="Search by mobile number or Referral ID..."
+                    aria-label="Search registered users by mobile number or Referral ID"
+                    className="w-full pl-10 pr-9 py-2 bg-white border border-[#e7e0d0] rounded-lg text-sm text-[#1a1814] placeholder:text-[#787061] focus:border-[#c29523]"
+                  />
+                  {userSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setUserSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#787061] hover:text-[#1a1814] rounded-md transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -1584,8 +1625,14 @@ export function AdminConsole() {
                           No investor accounts found.
                         </td>
                       </tr>
+                    ) : filteredUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-6 py-10 text-center text-sm text-[#787061]">
+                          No investor found matching that mobile number or Referral ID.
+                        </td>
+                      </tr>
                     ) : (
-                      users.map((u) => (
+                      filteredUsers.map((u) => (
                         <tr key={u.id} className="hover:bg-[#faf8f3]">
                           <td className="px-6 py-3 font-mono text-xs font-medium text-[#1a1814] whitespace-nowrap">
                             {u.mobileNumber}
