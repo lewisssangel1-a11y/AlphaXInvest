@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import {
   calculateWithdrawalBreakdown,
+  DepositMethod,
+  formatDepositMethodLabel,
   formatPhp,
   formatShortDate,
   INVESTMENT_TIERS,
@@ -58,6 +60,7 @@ import {
 import { ConfirmDialog } from './ConfirmDialog';
 import { CommunityModal } from './CommunityModal';
 import { CommunityPanel } from './CommunityPanel';
+import { DepositMethodBadge } from './DepositMethodBadge';
 import { RoulettePanel } from './RoulettePanel';
 
 type NavTab =
@@ -152,6 +155,11 @@ export function Dashboard({
   const [referenceNumber, setReferenceNumber] = useState('');
   const [depositBusy, setDepositBusy] = useState(false);
   const [depositMsg, setDepositMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [lastSubmittedDeposit, setLastSubmittedDeposit] = useState<{
+    method: DepositMethod;
+    amount: number;
+    referenceNumber: string;
+  } | null>(null);
   const [qrDownloadStatus, setQrDownloadStatus] = useState<{
     gcash: 'idle' | 'downloading' | 'saved' | 'fallback';
     maya: 'idle' | 'downloading' | 'saved' | 'fallback';
@@ -339,15 +347,31 @@ export function Dashboard({
   async function handleDepositSubmit(e: React.FormEvent) {
     e.preventDefault();
     setDepositMsg(null);
+    setLastSubmittedDeposit(null);
+    const selectedMethod = depositQrSlot;
+    if (selectedMethod !== 'gcash' && selectedMethod !== 'maya') {
+      setDepositMsg({
+        type: 'err',
+        text: 'Select GCash or Maya before submitting your deposit.',
+      });
+      return;
+    }
     setDepositBusy(true);
     try {
       const amount = Number(depositAmount);
-      await submitDeposit(amount, referenceNumber);
+      const trimmedRef = referenceNumber.trim();
+      await submitDeposit(amount, trimmedRef, selectedMethod);
+      const methodLabel = formatDepositMethodLabel(selectedMethod);
       setDepositAmount('');
       setReferenceNumber('');
+      setLastSubmittedDeposit({
+        method: selectedMethod,
+        amount,
+        referenceNumber: trimmedRef,
+      });
       setDepositMsg({
         type: 'ok',
-        text: 'Deposit reference submitted. Balance updates once an administrator approves your transaction.',
+        text: `${methodLabel} deposit reference submitted. Balance updates once an administrator approves your transaction.`,
       });
       await loadPortfolio(false);
     } catch (err) {
@@ -1050,6 +1074,52 @@ export function Dashboard({
                   </h3>
                   <form onSubmit={handleDepositSubmit} className="space-y-4">
                     <div>
+                      <span className="block text-xs font-medium text-[#524c41] mb-1.5">
+                        Deposit Type (synced with QR selection)
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Deposit payment method"
+                        className="grid grid-cols-2 gap-2.5"
+                      >
+                        {(
+                          [
+                            {
+                              id: 'gcash' as const,
+                              label: 'GCash',
+                              activeCls:
+                                'bg-[#eff6ff] border-[#3b82f6] text-[#1d4ed8] ring-1 ring-[#bfdbfe]',
+                            },
+                            {
+                              id: 'maya' as const,
+                              label: 'Maya',
+                              activeCls:
+                                'bg-[#ecfdf5] border-[#10b981] text-[#047857] ring-1 ring-[#a7f3d0]',
+                            },
+                          ]
+                        ).map((opt) => {
+                          const selected = depositQrSlot === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => setDepositQrSlot(opt.id)}
+                              className={`py-2.5 px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                                selected
+                                  ? opt.activeCls
+                                  : 'bg-[#fcfbf7] border-[#e7e0d0] text-[#524c41] hover:bg-[#faf8f3]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
                       <label
                         htmlFor="dep-amount"
                         className="block text-xs font-medium text-[#524c41] mb-1.5"
@@ -1089,15 +1159,49 @@ export function Dashboard({
                       />
                     </div>
 
+                    {/* Live Confirmation / Receipt Summary */}
+                    <div className="p-3.5 bg-[#fcfbf7] border border-[#e7e0d0] rounded-lg space-y-2 text-xs">
+                      <p className="font-medium text-[#787061]">Submission Summary</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#524c41]">Deposit Type</span>
+                        <DepositMethodBadge method={depositQrSlot} />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#524c41]">Amount</span>
+                        <span className="font-mono font-semibold tabular-nums text-[#1a1814]">
+                          {Number(depositAmount) > 0 ? formatPhp(Number(depositAmount)) : '—'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#524c41]">Reference #</span>
+                        <span className="font-mono text-[#1a1814] truncate max-w-[180px]">
+                          {referenceNumber.trim() || '—'}
+                        </span>
+                      </div>
+                    </div>
+
                     {depositMsg && (
                       <div
-                        className={`p-3 rounded-lg border text-xs ${
+                        className={`p-3 rounded-lg border text-xs space-y-2 ${
                           depositMsg.type === 'ok'
                             ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
                             : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
                         }`}
                       >
-                        {depositMsg.text}
+                        <p>{depositMsg.text}</p>
+                        {depositMsg.type === 'ok' && lastSubmittedDeposit && (
+                          <div className="pt-2 border-t border-[#bbf7d0] flex flex-wrap items-center justify-between gap-2 text-[#14532d]">
+                            <span className="inline-flex items-center gap-2">
+                              <DepositMethodBadge method={lastSubmittedDeposit.method} />
+                              <span className="font-mono font-semibold tabular-nums">
+                                {formatPhp(lastSubmittedDeposit.amount)}
+                              </span>
+                            </span>
+                            <span className="font-mono">
+                              Ref: {lastSubmittedDeposit.referenceNumber}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1106,7 +1210,9 @@ export function Dashboard({
                       disabled={depositBusy}
                       className="w-full py-3 px-5 bg-[#8c670d] hover:bg-[#735309] text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-60"
                     >
-                      {depositBusy ? 'Submitting...' : 'Submit Deposit Request'}
+                      {depositBusy
+                        ? 'Submitting...'
+                        : `Submit ${activeSlotLabel} Deposit Request`}
                     </button>
                   </form>
                 </div>
@@ -1127,6 +1233,7 @@ export function Dashboard({
                       <thead>
                         <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
                           <th className="text-left px-6 py-3">Date</th>
+                          <th className="text-left px-4 py-3">Deposit Type</th>
                           <th className="text-left px-4 py-3">Reference Number</th>
                           <th className="text-right px-4 py-3">Amount</th>
                           <th className="text-right px-6 py-3">Status</th>
@@ -1137,6 +1244,9 @@ export function Dashboard({
                           <tr key={dep.id} className="hover:bg-[#faf8f3]">
                             <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
                               {formatShortDate(dep.createdAt)}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <DepositMethodBadge method={dep.paymentMethod} />
                             </td>
                             <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
                               {dep.referenceNumber}

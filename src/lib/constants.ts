@@ -120,6 +120,14 @@ export const REF_CODE_REGEX = /^[A-Z0-9_-]+$/;
 export const REF_NUM_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const ACCOUNT_NUM_REGEX = /^[0-9+ -]+$/;
 
+export type DepositMethod = 'gcash' | 'maya';
+
+export function formatDepositMethodLabel(method: DepositMethod | null | undefined): string {
+  if (method === 'gcash') return 'GCash';
+  if (method === 'maya') return 'Maya';
+  return 'N/A';
+}
+
 export const DepositSchema = z.object({
   amount: z.number().min(50, 'Minimum deposit is ₱50.').max(10_000_000),
   referenceNumber: z
@@ -128,6 +136,9 @@ export const DepositSchema = z.object({
     .min(4, 'Reference number must be at least 4 characters.')
     .max(64, 'Reference number must be at most 64 characters.')
     .regex(REF_NUM_REGEX, 'Use letters, numbers, hyphens, or underscores only.'),
+  paymentMethod: z.enum(['gcash', 'maya'], {
+    message: 'Select GCash or Maya before submitting your deposit.',
+  }),
 });
 
 export const WITHDRAWAL_MIN_AMOUNT = 150;

@@ -304,11 +304,16 @@ function mapInvestment(row: Record<string, unknown>) {
 }
 
 function mapDeposit(row: Record<string, unknown>) {
+  const rawMethod =
+    typeof row.payment_method === 'string' ? row.payment_method.trim().toLowerCase() : '';
+  const paymentMethod: 'gcash' | 'maya' | null =
+    rawMethod === 'gcash' || rawMethod === 'maya' ? rawMethod : null;
   return {
     id: String(row.id),
     userId: String(row.user_id),
     amount: Number(row.amount ?? 0),
     referenceNumber: String(row.reference_number ?? ''),
+    paymentMethod,
     status: String(row.status) as 'pending' | 'approved' | 'rejected',
     createdAt: row.created_at ? String(row.created_at) : null,
   };
@@ -391,9 +396,16 @@ const CONFIG_SELECT_FIELDS =
 const CONFIG_SELECT_LEGACY =
   'active_deposit_qr_url, community_chat_link, community_qr_url';
 
-function isMissingColumnError(err: unknown): boolean {
+function isMissingColumnError(err: unknown, columnName?: string): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { code?: string; message?: string };
+  if (columnName) {
+    return (
+      e.code === '42703' ||
+      e.code === 'PGRST204' ||
+      Boolean(e.message && e.message.includes(columnName))
+    );
+  }
   return (
     e.code === '42703' ||
     e.code === 'PGRST204' ||
@@ -772,6 +784,13 @@ export function createApiApp(): express.Express {
       const sb = getSupabase();
       const amount = Number(req.body?.amount);
       const refNum = typeof req.body?.referenceNumber === 'string' ? req.body.referenceNumber.trim() : '';
+      const rawMethodSource =
+        req.body?.paymentMethod ??
+        req.body?.payment_method ??
+        req.body?.depositType ??
+        req.body?.deposit_type;
+      const normalizedMethod =
+        typeof rawMethodSource === 'string' ? rawMethodSource.trim().toLowerCase() : '';
 
       if (!Number.isFinite(amount) || amount < 50 || amount > 10_000_000) {
         res.status(400).json({ error: 'Deposit amount must be at least ₱50.' });
@@ -781,16 +800,30 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Reference number must be 4–64 letters, numbers, hyphens, or underscores.' });
         return;
       }
+      if (normalizedMethod !== 'gcash' && normalizedMethod !== 'maya') {
+        res.status(400).json({ error: 'Select GCash or Maya as the deposit payment method.' });
+        return;
+      }
 
       const { error } = await sb.from('deposits').insert({
         user_id: req.userId!,
         amount: Math.round(amount * 100) / 100,
         reference_number: refNum,
+        payment_method: normalizedMethod,
         status: 'pending',
       });
-      if (error) throw error;
+      if (error) {
+        if (isMissingColumnError(error, 'payment_method')) {
+          res.status(500).json({
+            error:
+              'Database schema is missing deposits.payment_method. Run supabase/migrations/20261229_deposit_payment_method.sql in Supabase SQL Editor.',
+          });
+          return;
+        }
+        throw error;
+      }
 
-      res.status(201).json({ ok: true });
+      res.status(201).json({ ok: true, paymentMethod: normalizedMethod });
     } catch (err) {
       handleServerError(res, err, 'Unable to submit deposit request.');
     }

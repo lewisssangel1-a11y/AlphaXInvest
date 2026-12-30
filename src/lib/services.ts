@@ -1,5 +1,6 @@
 import {
   CouponCodeSchema,
+  DepositMethod,
   DepositSchema,
   InvestmentTier,
   isValidMobile,
@@ -38,6 +39,7 @@ export interface DepositRecord {
   userId: string;
   amount: number;
   referenceNumber: string;
+  paymentMethod: DepositMethod | null;
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string | null;
 }
@@ -291,10 +293,15 @@ export async function purchaseInvestment(tier: InvestmentTier): Promise<void> {
   });
 }
 
-export async function submitDeposit(rawAmount: number, rawReferenceNumber: string): Promise<void> {
+export async function submitDeposit(
+  rawAmount: number,
+  rawReferenceNumber: string,
+  rawPaymentMethod: DepositMethod | null
+): Promise<void> {
   const parsed = DepositSchema.safeParse({
     amount: rawAmount,
     referenceNumber: rawReferenceNumber,
+    paymentMethod: rawPaymentMethod,
   });
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message || 'Invalid deposit request.');

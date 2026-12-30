@@ -46,11 +46,13 @@ CREATE TABLE IF NOT EXISTS public.deposits (
   user_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   amount NUMERIC(14, 2) NOT NULL CHECK (amount >= 50 AND amount <= 10000000),
   reference_number TEXT NOT NULL,
+  payment_method TEXT CONSTRAINT chk_deposits_payment_method CHECK (payment_method IS NULL OR payment_method IN ('gcash', 'maya')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_deposits_user_id ON public.deposits(user_id);
 CREATE INDEX IF NOT EXISTS idx_deposits_ref ON public.deposits(reference_number);
+CREATE INDEX IF NOT EXISTS idx_deposits_payment_method ON public.deposits(payment_method);
 
 CREATE TABLE IF NOT EXISTS public.withdrawals (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

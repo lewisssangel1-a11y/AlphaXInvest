@@ -17,7 +17,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatPhp, formatShortDate, isSafeHttpUrl } from '../lib/constants';
+import {
+  formatDepositMethodLabel,
+  formatPhp,
+  formatShortDate,
+  isSafeHttpUrl,
+} from '../lib/constants';
 import {
   adminApproveDeposit,
   adminApproveWithdrawal,
@@ -41,6 +46,7 @@ import {
   WithdrawalRecord,
 } from '../lib/services';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DepositMethodBadge } from './DepositMethodBadge';
 
 type AdminTab =
   | 'deposits'
@@ -694,6 +700,7 @@ export function AdminConsole() {
                   <tr className="bg-[#fcfbf7] border-b border-[#e7e0d0] text-xs font-medium text-[#787061]">
                     <th className="text-left px-6 py-3">Date</th>
                     <th className="text-left px-4 py-3">Investor</th>
+                    <th className="text-left px-4 py-3">Deposit Type</th>
                     <th className="text-left px-4 py-3">Reference #</th>
                     <th className="text-right px-4 py-3">Amount</th>
                     <th className="text-left px-4 py-3">Status</th>
@@ -703,78 +710,84 @@ export function AdminConsole() {
                 <tbody className="divide-y divide-[#e7e0d0]">
                   {filteredDeposits.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-sm text-[#787061]">
+                      <td colSpan={7} className="px-6 py-10 text-center text-sm text-[#787061]">
                         No matching deposit records found.
                       </td>
                     </tr>
                   ) : (
-                    filteredDeposits.map((dep) => (
-                      <tr key={dep.id} className="hover:bg-[#faf8f3]">
-                        <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
-                          {formatShortDate(dep.createdAt)}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
-                          {userMobileMap.get(dep.userId) || dep.userId.slice(0, 10)}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs font-semibold text-[#1a1814]">
-                          {dep.referenceNumber}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
-                          {formatPhp(dep.amount)}
-                        </td>
-                        <td
-                          className={`px-4 py-3 text-xs font-medium capitalize ${
-                            dep.status === 'approved'
-                              ? 'text-[#166534]'
-                              : dep.status === 'rejected'
-                              ? 'text-[#991b1b]'
-                              : 'text-[#92400e]'
-                          }`}
-                        >
-                          {dep.status}
-                        </td>
-                        <td className="px-6 py-3 text-right whitespace-nowrap">
-                          {dep.status === 'pending' ? (
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPendingAction({
-                                    kind: 'approve-deposit',
-                                    id: dep.id,
-                                    title: 'Approve Deposit',
-                                    description: `Credit ${formatPhp(dep.amount)} to the investor wallet and mark reference ${dep.referenceNumber} as approved?`,
-                                    confirmLabel: 'Approve & Credit',
-                                    tone: 'gold',
-                                  })
-                                }
-                                className="px-3 py-1.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-medium rounded-md"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPendingAction({
-                                    kind: 'reject-deposit',
-                                    id: dep.id,
-                                    title: 'Reject Deposit',
-                                    description: `Mark reference ${dep.referenceNumber} (${formatPhp(dep.amount)}) as rejected without altering the investor balance?`,
-                                    confirmLabel: 'Reject Deposit',
-                                    tone: 'danger',
-                                  })
-                                }
-                                className="px-3 py-1.5 bg-[#fcfbf7] border border-[#e7e0d0] hover:bg-[#fef2f2] hover:text-[#991b1b] text-xs font-medium rounded-md"
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-[#787061]">Settled</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
+                    filteredDeposits.map((dep) => {
+                      const methodLabel = formatDepositMethodLabel(dep.paymentMethod);
+                      return (
+                        <tr key={dep.id} className="hover:bg-[#faf8f3]">
+                          <td className="px-6 py-3 text-xs text-[#524c41] whitespace-nowrap">
+                            {formatShortDate(dep.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#1a1814]">
+                            {userMobileMap.get(dep.userId) || dep.userId.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <DepositMethodBadge method={dep.paymentMethod} />
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs font-semibold text-[#1a1814]">
+                            {dep.referenceNumber}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#1a1814]">
+                            {formatPhp(dep.amount)}
+                          </td>
+                          <td
+                            className={`px-4 py-3 text-xs font-medium capitalize ${
+                              dep.status === 'approved'
+                                ? 'text-[#166534]'
+                                : dep.status === 'rejected'
+                                ? 'text-[#991b1b]'
+                                : 'text-[#92400e]'
+                            }`}
+                          >
+                            {dep.status}
+                          </td>
+                          <td className="px-6 py-3 text-right whitespace-nowrap">
+                            {dep.status === 'pending' ? (
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingAction({
+                                      kind: 'approve-deposit',
+                                      id: dep.id,
+                                      title: 'Approve Deposit',
+                                      description: `Credit ${formatPhp(dep.amount)} (${methodLabel}) to the investor wallet and mark reference ${dep.referenceNumber} as approved?`,
+                                      confirmLabel: 'Approve & Credit',
+                                      tone: 'gold',
+                                    })
+                                  }
+                                  className="px-3 py-1.5 bg-[#8c670d] hover:bg-[#735309] text-white text-xs font-medium rounded-md"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingAction({
+                                      kind: 'reject-deposit',
+                                      id: dep.id,
+                                      title: 'Reject Deposit',
+                                      description: `Mark ${methodLabel} reference ${dep.referenceNumber} (${formatPhp(dep.amount)}) as rejected without altering the investor balance?`,
+                                      confirmLabel: 'Reject Deposit',
+                                      tone: 'danger',
+                                    })
+                                  }
+                                  className="px-3 py-1.5 bg-[#fcfbf7] border border-[#e7e0d0] hover:bg-[#fef2f2] hover:text-[#991b1b] text-xs font-medium rounded-md"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-[#787061]">Settled</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
